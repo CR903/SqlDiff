@@ -1,0 +1,11 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "IPC/契约同步与主进程边界"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "新增 engines/adapter 模块与测试位置"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "只读元数据采集、连接与 SQL 构造规则"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "连接/查询错误可读化与脱敏"}
+{"file": ".trellis/spec/backend/dbeaver-export.md", "reason": "按引擎适配 DBeaver 导出且保持无秘密/确定性"}
+{"file": ".trellis/spec/backend/datagrip-export.md", "reason": "按引擎适配 DataGrip 导出三件套"}
+{"file": ".trellis/spec/backend/preflight.md", "reason": "Preflight 引擎适用性与不支持提示"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "节点 engine 状态/持久化与跨引擎校验"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "Engine 选择 UI/节点展示/样式 token"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "测试与 smoke 要求"}
+{"file": "docs/roadmap.md", "reason": "P1-1 范围与验收来源"}

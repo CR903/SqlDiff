@@ -1,0 +1,12 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "主进程/共享层边界、IPC 契约同步与质量门禁"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "只读数据库访问、SQL 构造与元数据快照约束"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "IPC/错误返回与脱敏要求"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "测试、打包、发布与无秘密约束"}
+{"file": ".trellis/spec/backend/config-sync.md", "reason": "P1-11 复用同步引擎/文档 schema/加密/日志契约"}
+{"file": ".trellis/spec/backend/update-release.md", "reason": "发布流程与版本管理约束"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端组件/状态/样式/浏览器安全与检查清单"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "Zustand 状态边界、localStorage 规则"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件、弹窗/抽屉、图标与样式 token 约定"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Vitest/CDP smoke/截图与回归要求"}
+{"file": "docs/roadmap.md", "reason": "P1-1~P1-12 范围、价值、依赖与验收来源"}
+{"file": "docs/plan.md", "reason": "商业/海外规划边界（P2/P3 非目标）"}

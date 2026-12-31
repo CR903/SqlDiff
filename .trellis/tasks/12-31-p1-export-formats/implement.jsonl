@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "主进程/IPC 契约与新模块边界"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "只读采集/不执行 SQL/无秘密"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "错误可读与脱敏"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "渲染层状态与 localStorage 边界"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "新增 UI 组件/弹窗与样式 token"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "单测/golden/smoke 要求"}
+{"file": "docs/roadmap.md", "reason": "对应 P1 子项范围与验收来源"}

@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "检查每批次回归、smoke 证据与未覆盖项记录"}
+{"file": ".trellis/spec/backend/index.md", "reason": "检查 IPC/契约/spec 更新完整性与安全边界"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "检查只读采集、不执行 SQL、秘密不进产物"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "检查门禁/打包/文档同步"}

@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "检查只读 SQL/PG 元数据查询与不执行生成 SQL"}
+{"file": ".trellis/spec/backend/index.md", "reason": "检查 IPC/适配器/契约更新与安全边界"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "检查 MySQL 零回归、单测/smoke 证据与未覆盖项"}
+{"file": ".trellis/spec/backend/dbeaver-export.md", "reason": "检查多引擎导出无秘密与确定性"}
+{"file": ".trellis/spec/backend/datagrip-export.md", "reason": "检查多引擎导出三件套规则"}
