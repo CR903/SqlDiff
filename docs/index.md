@@ -8,6 +8,7 @@
 
 | 日期 | 任务 | 一句话 |
 |---|---|---|
+| 2026-12-31 | [topbar-settings-drawer](./daily/2026-12-31_topbar-settings-drawer.md) | 顶部栏重构（左 分组/新增/导入▾/导出▾；右 检查更新/主题菜单/GitHub/Preflight 历史/设置）+ 节点库去重；右侧设置滑出层 5 分类（主题/配色/关于可用，同步/更新占位）；app.openExternal 白名单 IPC 加固；1013 项全绿 + 87 项无头 smoke |
 | 2026-12-31 | [theme-color-system](./daily/2026-12-31_theme-color-system.md) | 深/浅/跟随系统主题与强调色系统：styles.css 全量颜色 token 化（深色基线零回归 + 浅灰白浅色）、src-core/renderer appearance（localStorage+首帧防闪+对比色）、Zustand 外观状态、+20 项单测与 77 项无头 smoke |
 | 2026-12-31 | [node-groups-colors-taskcard-fullscreen](./daily/2026-12-31_node-groups-colors-taskcard-fullscreen.md) | 节点库支持图片式分组/颜色（文件夹图标、折叠记忆、左边框常驻分组色 + hover 顺时针渐进描边对接左边框 + lucide 图标体系、操作与连接信息 Popover）与分组独立导入导出（随节点 JSON 携带）；A-B 槽/任务卡显示分组提醒；任务卡右上角全屏查看复用同一卡片；975 项全绿 + 无头 Chrome smoke |
 | 2026-12-31 | [taskboard-layout-scroll](./daily/2026-12-31_taskboard-layout-scroll.md) | 任务板改单一横向轨道：多场景不再上下堆叠而是横向追加任务卡；任务卡撑满内容区高度、SQL 预览自适应；统一深色滚动条样式；943 项全绿 + 无头布局 smoke |
