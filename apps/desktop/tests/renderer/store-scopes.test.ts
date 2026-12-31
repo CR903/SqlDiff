@@ -40,6 +40,8 @@ function resetStore(): void {
     slotB: 'n-staging',
     scenarios,
     selectedScenarioIds: resolveSelectedScenarioIds(null, scenarios),
+    comparedScenarioIds: [],
+    comparedScenarios: [],
     tableFilter: '',
     dataPairs: [],
     comparing: false,
@@ -170,5 +172,47 @@ describe('runCompare 清空按卡 Preflight 状态', () => {
 
     expect(useDesktopStore.getState().preflightResults).toEqual({});
     expect(useDesktopStore.getState().preflightRunningKey).toBeNull();
+  });
+});
+
+describe('对比场景快照：对比后再切场景/改规则不即时套用旧结果', () => {
+  it('真实成功冻结本次选中的场景 id 与规则快照，之后编辑场景不影响快照', async () => {
+    vi.stubGlobal('window', { sqldiff: stubApi(async () => result()) });
+    useDesktopStore.setState({ selectedScenarioIds: ['builtin-table', 'builtin-view'] });
+
+    await useDesktopStore.getState().runCompare();
+
+    const s = useDesktopStore.getState();
+    expect(s.comparedScenarioIds).toEqual(['builtin-table', 'builtin-view']);
+    // 规则快照覆盖全部场景（用于对比「当前配置 vs 对比时配置」）；任务板只展示 comparedScenarioIds 里的场景。
+    expect(s.comparedScenarios.map((x) => x.id)).toEqual(s.scenarios.map((x) => x.id));
+
+    // 对比后修改场景规则：snapshot 仍是旧规则，且与当前 scenarios 不同引用。
+    const target = s.scenarios.find((x) => x.id === 'builtin-table')!;
+    useDesktopStore.getState().saveScenario({ ...target, name: '表变更（改）' });
+    const after = useDesktopStore.getState();
+    expect(after.comparedScenarios.find((x) => x.id === 'builtin-table')?.name).toBe('表变更');
+    expect(after.scenarios.find((x) => x.id === 'builtin-table')?.name).toBe('表变更（改）');
+    expect(after.comparedScenarios).not.toBe(after.scenarios);
+  });
+
+  it('demo 对比也冻结场景快照；真实失败清空快照', async () => {
+    vi.stubGlobal('window', {});
+    useDesktopStore.setState({ selectedScenarioIds: ['builtin-column'] });
+    await useDesktopStore.getState().runCompare();
+    expect(useDesktopStore.getState().comparedScenarioIds).toEqual(['builtin-column']);
+    expect(useDesktopStore.getState().comparedScenarios.map((x) => x.id)).toEqual(
+      useDesktopStore.getState().scenarios.map((x) => x.id),
+    );
+
+    vi.stubGlobal('window', {
+      sqldiff: stubApi(async () => {
+        throw new Error('compare: 连接失败');
+      }),
+    });
+    await useDesktopStore.getState().runCompare();
+    const failed = useDesktopStore.getState();
+    expect(failed.comparedScenarioIds).toEqual([]);
+    expect(failed.comparedScenarios).toEqual([]);
   });
 });

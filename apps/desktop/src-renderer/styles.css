@@ -145,8 +145,12 @@ button.star { background: none; border: none; cursor: pointer; font-size: 14px; 
 .lib-tools { display: flex; gap: 2px; margin-bottom: 8px; flex-wrap: wrap; }
 .lib-tools .link-btn { font-size: 11px; }
 .modal-mask { position: fixed; inset: 0; background: rgb(0 0 0 / 60%); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
-.modal { background: #131a23; border: 1px solid #2a3648; border-radius: 12px; padding: 16px; width: 520px; max-width: 100%; max-height: 90vh; overflow-y: auto; }
+.modal { background: #131a23; border: 1px solid #2a3648; border-radius: 12px; padding: 18px 20px; width: 520px; max-width: 100%; max-height: 90vh; overflow-y: auto; }
 .modal-title { font-weight: 700; font-size: 15px; margin-bottom: 12px; }
+.modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.modal-head .modal-title { margin-bottom: 0; }
+.modal-close { flex: none; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; background: none; border: 1px solid transparent; border-radius: 8px; color: #94a3b8; font-size: 22px; line-height: 1; cursor: pointer; }
+.modal-close:hover { color: #e6edf3; background: #1e293b; border-color: #334155; }
 .form-grid { display: flex; flex-direction: column; gap: 8px; }
 .form-row { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 8px; font-size: 12px; color: #94a3b8; }
 .form-input { background: #0b0f14; border: 1px solid #2a3648; border-radius: 8px; color: #e6edf3; padding: 7px 10px; font-size: 13px; outline: none; width: 100%; }
@@ -167,12 +171,14 @@ button.star { background: none; border: none; cursor: pointer; font-size: 14px; 
 .legacy-preview-row { display: flex; justify-content: flex-end; }
 .legacy-preview { margin-top: 10px; font-size: 12px; color: #fcd34d; background: #713f1233; border: 1px solid #713f12; border-radius: 8px; padding: 8px 12px; line-height: 1.6; }
 .legacy-preview-risk { margin-top: 4px; color: #fca5a5; }
-.modal-wide { width: 620px; }
+.modal-wide { width: 860px; }
 /* 解析出的可编辑字段：密码含分隔符时用户在这里裁决，故需明显可改 */
 .legacy-fields { margin-top: 12px; padding: 10px 12px; background: #0b0f14; border: 1px solid #2a3648; border-radius: 8px; display: flex; flex-direction: column; gap: 8px; }
 .legacy-fields-title { font-size: 11px; color: #64748b; }
-.modal-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
-.modal-actions-right { margin-left: auto; display: flex; gap: 8px; }
+.modal-actions { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
+.modal-actions .form-hint { flex: 1; min-width: 0; margin: 0; line-height: 1.5; }
+.modal-actions .btn { flex: none; white-space: nowrap; }
+.modal-actions-right { margin-left: auto; display: flex; flex: none; flex-wrap: nowrap; gap: 8px; white-space: nowrap; }
 /* DBeaver / DataGrip 兼容导出共享样式：明确无秘密迁移提示 + 本地节点选择 */
 .dbeaver-export-warning { background: #713f1233; border: 1px solid #713f12; border-radius: 8px; padding: 9px 12px; color: #fcd34d; font-size: 12px; line-height: 1.5; }
 .dbeaver-select-actions { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 8px; color: #94a3b8; font-size: 12px; }
@@ -227,21 +233,27 @@ button.data-status-row:disabled { opacity: 0.45; cursor: not-allowed; }
 .scenario-chip-count { font-size: 10px; color: #64748b; }
 .scenario-chip.active .scenario-chip-count { color: #93c5fd; }
 
-/* 任务板：场景分组 + 横向任务卡 */
-.task-board { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
-.task-group { flex: none; min-width: 0; }
-.task-group-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+/* 任务板：场景分组 + 横向任务卡；横向滚动条固定在任务板底部（整板统一滚动），卡内 SQL 竖向滚动 */
+.task-board { flex: 1; min-height: 0; overflow: auto; display: block; }
+.task-group { width: max-content; min-width: 100%; }
+.task-group + .task-group { margin-top: 14px; }
+.task-group-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; position: sticky; left: 0; width: fit-content; }
 .task-group-head h3 { margin: 0; font-size: 13px; color: #e6edf3; }
-.task-cards { display: flex; gap: 12px; align-items: stretch; overflow-x: auto; padding-bottom: 4px; min-width: 0; }
+.task-cards { display: flex; gap: 12px; align-items: flex-start; overflow: visible; padding-bottom: 0; }
 .task-card { flex: 0 0 380px; max-width: 380px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .task-card-empty { flex: 0 0 260px; min-width: 0; }
 .task-card-head { display: flex; flex-direction: column; gap: 6px; }
 .task-card-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .task-rule-label { font-weight: 700; font-size: 14px; }
 .task-drop-alert { margin-bottom: 0; }
-.task-sql-view { min-height: 120px; max-height: 220px; overflow: auto; margin-bottom: 0; }
+.task-sql-view { flex: none; height: 220px; max-height: 220px; min-height: 0; overflow-y: auto; overflow-x: hidden; margin-bottom: 0; }
 .task-risk-box { max-height: 130px; overflow-y: auto; }
 .task-card-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.risk-btn { border-color: #475569; }
+.risk-btn.risk-high { border-color: #7f1d1d; }
+.risk-btn.risk-med { border-color: #713f12; }
+.risk-btn.risk-low { border-color: #14532d; }
+.task-board-notice { position: sticky; left: 0; width: fit-content; max-width: 100%; margin-bottom: 10px; padding: 8px 12px; border-radius: 8px; background: #713f1233; border: 1px solid #713f12; color: #fcd34d; font-size: 12px; line-height: 1.5; }
 .task-card-preflight { border-top: 1px solid #1e293b; padding-top: 8px; display: flex; flex-direction: column; gap: 8px; }
 .task-card-preflight .preflight-verdict { margin-top: 0; flex-wrap: wrap; }
 
@@ -251,20 +263,27 @@ button.data-status-row:disabled { opacity: 0.45; cursor: not-allowed; }
 .preflight-suggestions .data-pair-row { flex-wrap: wrap; margin-top: 0; }
 
 /* 场景管理弹窗 */
-.scenario-manage { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px; min-height: 220px; }
-.scenario-manage-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; border-right: 1px solid #232d3a; padding-right: 10px; }
-.scenario-manage-items { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; max-height: 300px; }
+.scenario-manage { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; min-height: 320px; }
+.scenario-manage-list { display: flex; flex-direction: column; gap: 10px; min-width: 0; border-right: 1px solid #232d3a; padding-right: 12px; }
+.scenario-manage-items { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 360px; padding-right: 2px; }
 .scenario-manage-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; background: #0b0f14; border: 1px solid #2a3648; color: #e6edf3; border-radius: 8px; padding: 7px 9px; font-size: 12px; cursor: pointer; min-width: 0; }
 .scenario-manage-item:hover { border-color: #3b82f6; }
 .scenario-manage-item.active { background: #1e293b; border-color: #3b82f6; }
 .scenario-manage-name { overflow-wrap: anywhere; }
-.scenario-manage-editor { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.scenario-manage-editor { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .scenario-manage-editor .form-row { grid-template-columns: 80px minmax(0, 1fr); }
 .scenario-rules-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: #94a3b8; }
-.scenario-rule-list { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
-.scenario-rule-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.scenario-rule-list { display: flex; flex-direction: column; gap: 8px; max-height: 340px; overflow-y: auto; }
+.scenario-rule-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .scenario-rule-row .slot-select { margin-top: 0; width: auto; flex: 1; min-width: 88px; }
 
 /* 审查报告预览 */
 .review-meta { margin-bottom: 8px; }
 .review-preview { max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word; margin-bottom: 0; color: #cbd5e1; }
+
+/* 风险说明弹窗 */
+.risk-modal-list { display: flex; flex-direction: column; gap: 10px; max-height: 60vh; overflow-y: auto; }
+.risk-modal-row { background: #0b0f14; border: 1px solid #2a3648; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.risk-modal-row-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.risk-modal-section { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.risk-modal-section .risk-title { margin-top: 0; }

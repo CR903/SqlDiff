@@ -9,13 +9,13 @@ The two primary regions are stable product concepts:
 - `NodeLibrary` / `NodeCard` / `HistoryRow` own the left node/history browser;
 - the main pane owns `CompareSlots` (A/B slots + multi-select scenario chips + table filter + compare), conditional `DataSection`, the coverage/visibility detail cards, and `ScenarioTaskBoard` (scenario groups → one horizontal task card per rule).
 
-Supporting modals: `ScenarioModal` manages scenario/rule CRUD; `ReviewPreviewModal` previews a per-card review manifest and exports JSON + Markdown; `PreflightHistoryModal` shows historical preflight reports; `ExportModal` / `LegacyImportModal` keep existing node import/export flows.
+Supporting modals: `ScenarioModal` manages scenario/rule CRUD; `ReviewPreviewModal` previews a per-card review manifest and exports JSON + Markdown; `RiskModal` shows a task card's risk explanations and rollback notes (opened from the risk button in the card action row, not rendered inline in the card); `PreflightHistoryModal` shows historical preflight reports; `ExportModal` / `LegacyImportModal` keep existing node import/export flows. `ScenarioModal` / `ReviewPreviewModal` / `RiskModal` share the `.modal-head` + top-right `.modal-close` header pattern, and `.modal-actions .btn` is `white-space: nowrap` so action labels never wrap.
 
 ## Props and Data Flow
 
 - Type component props inline next to the component, as in `NodeLibrary`, `CompareSlots`, and `TaskCard`. Use explicit callback prop names (`onPick`, `onRun`, `onToggleScenario`, `onReview`, `onRunPreflight`) and domain types from `src-core/types.ts` / `src-core/scenario.ts`.
 - `App` derives `scenarioGroups` via `buildScenarioTaskCards(effectiveItems, scenarios, selectedScenarioIds)` and passes those groups to `ScenarioTaskBoard`; child components do not re-run scenario matching.
-- `TaskCard` owns its copy / export `.sql` handlers (full card items, `buildExportText`, DROP confirmation, `saveTextFile`) and renders limited highlighted previews (`TASK_SQL_PREVIEW_CAP = 30`); review/preflight open modals or call store actions owned by `App`/store.
+- `TaskCard` owns its copy / export `.sql` handlers (full card items, `buildExportText`, DROP confirmation, `saveTextFile`) and renders limited highlighted previews (`TASK_SQL_PREVIEW_CAP = 30`); review/risk buttons open `App`-owned modals and preflight calls store actions. The SQL preview has a fixed height with its own vertical scrollbar, while the task board is the single horizontal scroll container (`overflow: auto` on `.task-board`) so its horizontal scrollbar stays pinned at the board bottom; scenario group headers stay sticky-left while scrolling.
 - Keep preflight suggestions keyed by `DiffItem.id`. Applying a suggestion writes `suggestedSqlOverrides` in `App`; task cards display effective items, while `runPreflight` receives the original rule items.
 - `NodeCard` demonstrates nested-action handling: star/test/edit/delete buttons call `stopPropagation()` so the card's own pick handler does not also fire. Preserve that separation when adding card actions.
 - For drag/drop, `Slot` calls `preventDefault()` on dragover and carries the node id as `text/plain`, matching `NodeCard.onDragStart`.
@@ -24,7 +24,7 @@ Supporting modals: `ScenarioModal` manages scenario/rule CRUD; `ReviewPreviewMod
 
 - Keep transient input state local: `NodeModal` owns its form strings and test/save flags; `ExportModal` owns selected ids plus exporting/error state; `DataSection` owns the add-row A/B draft selects while saved pair selections remain in the store; `DataOptionsInputs` owns string drafts and syncs normalized numeric values from props; `ScenarioModal` owns its scenario draft/error state.
 - Use `useMemo` for expensive or identity-sensitive derivations. `App` computes `needsData` and `effectiveItems`; `TaskCard` memoizes its capped preview text and highlighted HTML.
-- `ScenarioTaskBoard` groups cards by selected scenario and lays cards out horizontally inside `.task-cards` (`overflow-x: auto`); cards have a fixed flex basis so many rules scroll horizontally rather than widening the page.
+- `ScenarioTaskBoard` groups cards by the compare-time scenario snapshot and lays cards out horizontally inside `.task-cards`; the board itself is the horizontal scroller, cards have a fixed flex basis, and the board notice shows when live scenario selection/config differs from the snapshot.
 - Do not store derived `scenarioGroups`, SQL preview HTML, or preflight reports fetched on demand outside the store boundary defined in [State Management](./state-management.md).
 
 ## Rendering and Styling

@@ -35,6 +35,8 @@ function resetStore(): void {
     slotB: 'n-staging',
     scenarios,
     selectedScenarioIds: resolveSelectedScenarioIds(null, scenarios),
+    comparedScenarioIds: [],
+    comparedScenarios: [],
     tableFilter: '',
     dataPairs: [],
     comparing: false,

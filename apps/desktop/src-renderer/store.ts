@@ -168,6 +168,11 @@ function writeStoredSelectedIds(ids: string[]): void {
 const initialScenarios = readStoredScenarios();
 const initialSelectedScenarioIds = readStoredSelectedIds(initialScenarios);
 
+/** 对比时的场景快照（避免对比后切场景/改规则，旧差异结果被立刻套到新场景上）。 */
+function snapshotScenarios(scenarios: Scenario[]): Scenario[] {
+  return scenarios.map((s) => ({ id: s.id, name: s.name, rules: s.rules.map((r) => ({ ...r })) }));
+}
+
 /** 数据逐表状态 -> 中文（进度条文本用）。 */
 function tableStatusText(status: string): string {
   if (status === 'running') return '对比中';
@@ -191,8 +196,12 @@ interface DesktopState {
   slotB: string | null;
   /** 场景配置（可增删改；localStorage 持久化，仅名称/规则，无秘密）。 */
   scenarios: Scenario[];
-  /** 当前选中的场景 id（多选；驱动对比范围与任务板卡片）。 */
+  /** 当前选中的场景 id（多选；驱动下一次对比范围与场景勾选）。 */
   selectedScenarioIds: string[];
+  /** 上次对比时实际选中的场景 id 快照（任务板只展示这些场景的脚本）。 */
+  comparedScenarioIds: string[];
+  /** 上次对比时的场景规则快照（对比后编辑规则不立即改写已有任务卡）。 */
+  comparedScenarios: Scenario[];
   tableFilter: string;
   /** 数据表映射（同名自动 + 手动改 B 下拉；空则服务端按同名交集跑）。 */
   dataPairs: DataTablePair[];
@@ -304,6 +313,8 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
   slotB: null,
   scenarios: initialScenarios,
   selectedScenarioIds: initialSelectedScenarioIds,
+  comparedScenarioIds: [],
+  comparedScenarios: [],
   tableFilter: '',
   dataPairs: [],
   dataLists: { a: [], b: [] },
@@ -635,6 +646,9 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       set({ toast: '请至少选择一个场景（且场景含规则）再对比' });
       return;
     }
+    // 对比开始时冻结场景选择/规则：对比完成后切换勾选或编辑场景，不会把旧 items 套到新场景。
+    const selectedIdsAtCompare = [...s.selectedScenarioIds];
+    const scenariosAtCompare = snapshotScenarios(s.scenarios);
     const api = getIpc();
     const { dataBatchRows, dataThreshold, dataInsertBatch } = s;
     const nodes = s.nodes;
@@ -697,6 +711,8 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
           coverage: result.coverage ?? null,
           visibility: result.visibility ?? null,
           resultError: null,
+          comparedScenarioIds: selectedIdsAtCompare,
+          comparedScenarios: scenariosAtCompare,
           preflightResults: {},
           preflightRunningKey: null,
           lastComboText: `${aliasOf(slotA)} → ${aliasOf(slotB)} · ${ranScopes} · ${new Date().toLocaleTimeString()} · ${result.stats.ALL} 条差异${dataNote}`,
@@ -741,6 +757,8 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
           coverage: null,
           visibility: null,
           resultError: null,
+          comparedScenarioIds: selectedIdsAtCompare,
+          comparedScenarios: scenariosAtCompare,
           preflightResults: {},
           preflightRunningKey: null,
           lastComboText: `${aliasOf(slotA)} → ${aliasOf(slotB)} · 本地示例数据`,
@@ -758,6 +776,8 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
         coverage: null,
         visibility: null,
         resultError: clean,
+        comparedScenarioIds: [],
+        comparedScenarios: [],
         preflightResults: {},
         preflightRunningKey: null,
         lastComboText: `${aliasOf(slotA)} → ${aliasOf(slotB)} · 对比失败`,

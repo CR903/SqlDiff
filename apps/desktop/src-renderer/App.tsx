@@ -700,7 +700,17 @@ function ScenarioModal({
       }}
     >
       <div className="modal modal-wide" role="dialog" aria-label="场景管理">
-        <div className="modal-title">场景管理</div>
+        <div className="modal-head">
+          <div className="modal-title">场景管理</div>
+          <button
+            className="modal-close"
+            aria-label="关闭场景管理"
+            title="关闭"
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </div>
         <div className="scenario-manage">
           <div className="scenario-manage-list">
             <button className="btn btn-sm btn-primary" onClick={handleAdd}>
@@ -812,9 +822,6 @@ function ScenarioModal({
                 </button>
               </>
             )}
-            <button className="btn btn-ghost" onClick={onClose}>
-              关闭
-            </button>
             <button className="btn btn-primary" disabled={!draft} onClick={handleSave}>
               保存场景
             </button>
@@ -839,6 +846,7 @@ function TaskCard({
   preflightDisabledReason,
   overrides,
   onReview,
+  onShowRisk,
   onRunPreflight,
   onExportPreflight,
   onApplySuggestion,
@@ -854,6 +862,7 @@ function TaskCard({
   preflightDisabledReason: string | null;
   overrides: Record<string, string>;
   onReview: (card: ScenarioTaskCard) => void;
+  onShowRisk: (card: ScenarioTaskCard) => void;
   onRunPreflight: (card: ScenarioTaskCard) => void;
   onExportPreflight: (report: PreflightReport) => void;
   onApplySuggestion: (edit: SuggestedEdit) => void;
@@ -878,8 +887,6 @@ function TaskCard({
     : items.some((it) => it.risk === 'medium')
       ? 'medium'
       : 'low';
-  const riskLines = items.slice(0, 20).map((it) => `【${it.objectName}】${it.explain ?? '—'}`);
-  const rollbackLines = items.slice(0, 20).map((it) => `【${it.objectName}】${it.rollback ?? '—'}`);
 
   const confirmDrop = (): boolean => {
     if (!hasDrop) return true;
@@ -927,9 +934,6 @@ function TaskCard({
         <div className="task-card-title">
           <span className="task-rule-label">{title}</span>
           <span className="badge b-obj">{items.length} 条</span>
-          {items.length > 0 && (
-            <span className={riskClass(maxRisk)}>{riskLabel(maxRisk)}风险</span>
-          )}
         </div>
         {hasDrop && (
           <div className="drop-alert task-drop-alert">⚠️ 含 DROP 高危语句，执行前请备份</div>
@@ -949,20 +953,6 @@ function TaskCard({
         />
       ) : (
         <pre className="sql-view task-sql-view">无命中差异</pre>
-      )}
-      {items.length > 0 && (
-        <div className="risk-box task-risk-box">
-          <div className="risk-title">🛡 风险说明</div>
-          <div className="risk-text">
-            {riskLines.join('\n')}
-            {items.length > 20 ? `\n… 共 ${items.length} 条（其余省略）` : ''}
-          </div>
-          <div className="risk-title">↩ 回滚建议</div>
-          <div className="risk-text">
-            {rollbackLines.join('\n')}
-            {items.length > 20 ? `\n… 共 ${items.length} 条（其余省略）` : ''}
-          </div>
-        </div>
       )}
       <div className="task-card-actions">
         <button
@@ -988,6 +978,18 @@ function TaskCard({
           title={canReview ? '打开该任务卡的审查报告预览（可导出 JSON + Markdown）' : '仅真实比较可生成审查报告预览'}
         >
           审查
+        </button>
+        <button
+          className={`btn btn-sm risk-btn ${items.length > 0 ? riskClass(maxRisk) : ''}`}
+          disabled={items.length === 0}
+          onClick={() => onShowRisk(card)}
+          title={
+            items.length === 0
+              ? '无命中差异，暂无风险说明'
+              : `查看风险说明（${items.length} 条，最高${riskLabel(maxRisk)}风险）`
+          }
+        >
+          ⚠ 风险
         </button>
         <button
           className="btn btn-sm"
@@ -1041,7 +1043,9 @@ function ScenarioTaskBoard({
   overrides,
   aName,
   bName,
+  notice,
   onReview,
+  onShowRisk,
   onRunPreflight,
   onExportPreflight,
   onApplySuggestion,
@@ -1057,7 +1061,9 @@ function ScenarioTaskBoard({
   overrides: Record<string, string>;
   aName: string;
   bName: string;
+  notice: string | null;
   onReview: (card: ScenarioTaskCard) => void;
+  onShowRisk: (card: ScenarioTaskCard) => void;
   onRunPreflight: (card: ScenarioTaskCard) => void;
   onExportPreflight: (report: PreflightReport) => void;
   onApplySuggestion: (edit: SuggestedEdit) => void;
@@ -1067,9 +1073,16 @@ function ScenarioTaskBoard({
   const canReview = resultSource === 'real' && lastCompareRequest != null && !comparing;
   if (groups.length === 0) {
     return (
-      <div className="card">
-        <div className="empty">
-          未选择场景 — 在上方勾选至少一个场景（可多选）后点击「对比 ⚡」，任务板将按场景规则展示 SQL 脚本 🍃
+      <div className="task-board">
+        {notice && (
+          <div className="task-board-notice" role="status">
+            {notice}
+          </div>
+        )}
+        <div className="card">
+          <div className="empty">
+            当前没有可展示的任务卡 — 勾选已参与上次对比的场景，或重新点击「对比 ⚡」按新场景生成脚本 🍃
+          </div>
         </div>
       </div>
     );
@@ -1077,6 +1090,11 @@ function ScenarioTaskBoard({
   const hasAnyCard = groups.some((g) => g.cards.length > 0);
   return (
     <div className="task-board">
+      {notice && (
+        <div className="task-board-notice" role="status">
+          {notice}
+        </div>
+      )}
       {!hasAnyCard && (
         <div className="card">
           <div className="empty">所选场景暂无规则 — 点「管理场景」添加规则后再对比 🍃</div>
@@ -1116,6 +1134,7 @@ function ScenarioTaskBoard({
                   preflightDisabledReason={preflightDisabledReason}
                   overrides={overrides}
                   onReview={onReview}
+                  onShowRisk={onShowRisk}
                   onRunPreflight={onRunPreflight}
                   onExportPreflight={onExportPreflight}
                   onApplySuggestion={onApplySuggestion}
@@ -1160,7 +1179,17 @@ function ReviewPreviewModal({
       }}
     >
       <div className="modal modal-wide" role="dialog" aria-label="审查报告预览">
-        <div className="modal-title">审查报告预览 · {title}</div>
+        <div className="modal-head">
+          <div className="modal-title">审查报告预览 · {title}</div>
+          <button
+            className="modal-close"
+            aria-label="关闭审查报告预览"
+            title="关闭"
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </div>
         <div className="review-meta hint">
           schemaVersion {manifest.schemaVersion} · {manifest.items.length} 条差异 · 覆盖状态 {manifest.coverageStatus.kind}
           {manifest.scope.scopes.length > 0 ? ` · 范围 ${manifest.scope.scopes.join('/')}` : ''}
@@ -1170,11 +1199,77 @@ function ReviewPreviewModal({
         <div className="modal-actions">
           <span className="form-hint">导出物无秘密，数据行值已脱敏（JSON + Markdown 一次写盘）。</span>
           <span className="modal-actions-right">
-            <button className="btn btn-ghost" onClick={onClose}>
-              关闭
-            </button>
             <button className="btn btn-primary" onClick={onExport}>
               导出 JSON + Markdown
+            </button>
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 风险说明弹窗：点击任务卡按钮区的风险图标打开（卡内不再常驻大块风险说明）
+// ---------------------------------------------------------------------------
+
+function RiskModal({
+  card,
+  onClose,
+}: {
+  card: ScenarioTaskCard;
+  onClose: () => void;
+}) {
+  const title = ruleLabel(card.rule);
+  return (
+    <div
+      className="modal-mask"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modal modal-wide" role="dialog" aria-label="风险说明">
+        <div className="modal-head">
+          <div className="modal-title">
+            风险说明 · {card.scenarioName} / {title}（{card.items.length} 条）
+          </div>
+          <button
+            className="modal-close"
+            aria-label="关闭风险说明"
+            title="关闭"
+            onClick={onClose}
+          >
+            ×
+          </button>
+        </div>
+        {card.items.length === 0 ? (
+          <div className="empty">该任务卡无命中差异，暂无风险说明。</div>
+        ) : (
+          <div className="risk-modal-list">
+            {card.items.map((it) => (
+              <div className="risk-modal-row" key={it.id}>
+                <div className="risk-modal-row-head">
+                  <span className="mono">{it.objectName}</span>
+                  <span className={`badge b-${it.changeType.toLowerCase()}`}>{it.changeType}</span>
+                  <span className={riskClass(it.risk)}>{riskLabel(it.risk)}风险</span>
+                </div>
+                <div className="risk-modal-section">
+                  <span className="risk-title">🛡 风险说明</span>
+                  <span className="risk-text">{it.explain ?? '—'}</span>
+                </div>
+                <div className="risk-modal-section">
+                  <span className="risk-title">↩ 回滚建议</span>
+                  <span className="risk-text">{it.rollback ?? '—'}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="modal-actions">
+          <span className="form-hint">风险说明与回滚建议仅针对本任务卡命中的 SQL；不会执行任何语句。</span>
+          <span className="modal-actions-right">
+            <button className="btn btn-primary" onClick={onClose}>
+              关闭
             </button>
           </span>
         </div>
@@ -2182,6 +2277,8 @@ export default function App() {
   const slotB = useDesktopStore((s) => s.slotB);
   const scenarios = useDesktopStore((s) => s.scenarios);
   const selectedScenarioIds = useDesktopStore((s) => s.selectedScenarioIds);
+  const comparedScenarioIds = useDesktopStore((s) => s.comparedScenarioIds);
+  const comparedScenarios = useDesktopStore((s) => s.comparedScenarios);
   const dataPairs = useDesktopStore((s) => s.dataPairs);
   const dataLists = useDesktopStore((s) => s.dataLists);
   const dataListsLoading = useDesktopStore((s) => s.dataListsLoading);
@@ -2252,6 +2349,8 @@ export default function App() {
   const [scenarioModalOpen, setScenarioModalOpen] = useState(false);
   // 审查报告预览弹窗：renderer-only UI 状态（manifest 为当前卡的纯函数投影）。
   const [reviewPreview, setReviewPreview] = useState<{ title: string; manifest: ReviewManifest } | null>(null);
+  // 风险说明弹窗：renderer-only UI 状态（点击任务卡按钮区的风险图标打开）。
+  const [riskCard, setRiskCard] = useState<ScenarioTaskCard | null>(null);
   // SQL 联动：已应用的加速改写（diffItemId → 改写后 SQL；空 = 默认不改交付物，可撤销）。
   const [suggestedSqlOverrides, setSuggestedSqlOverrides] = useState<Record<string, string>>({});
 
@@ -2293,10 +2392,29 @@ export default function App() {
       ),
     [items, suggestedSqlOverrides],
   );
-  const scenarioGroups = useMemo(
-    () => buildScenarioTaskCards(effectiveItems, scenarios, selectedScenarioIds),
-    [effectiveItems, scenarios, selectedScenarioIds],
+  // 任务板只使用「上次对比时的场景快照」：对比后再改场景勾选/规则，不会把旧 items 立刻套到新场景。
+  // 当前取消勾选的场景立即隐藏；新增但未参与上次对比的场景不展示 SQL（需重新对比）。
+  const boardScenarioIds = useMemo(
+    () => selectedScenarioIds.filter((id) => comparedScenarioIds.includes(id)),
+    [selectedScenarioIds, comparedScenarioIds],
   );
+  const scenarioGroups = useMemo(
+    () => buildScenarioTaskCards(effectiveItems, comparedScenarios, boardScenarioIds),
+    [effectiveItems, comparedScenarios, boardScenarioIds],
+  );
+  const scenarioSelectionChanged = useMemo(() => {
+    if (resultSource == null) return false;
+    if (selectedScenarioIds.length !== comparedScenarioIds.length) return true;
+    return selectedScenarioIds.some((id) => !comparedScenarioIds.includes(id));
+  }, [resultSource, selectedScenarioIds, comparedScenarioIds]);
+  const scenarioConfigChanged = useMemo(() => {
+    if (resultSource == null) return false;
+    return JSON.stringify(scenarios) !== JSON.stringify(comparedScenarios);
+  }, [resultSource, scenarios, comparedScenarios]);
+  const taskBoardNotice =
+    scenarioSelectionChanged || scenarioConfigChanged
+      ? '场景选择或规则已变更：任务板仍展示上次对比时生效的场景与规则快照；新增/修改场景需重新点击「对比 ⚡」后才会生成对应 SQL。'
+      : null;
   const needConfirm = useMemo(
     () => dataStatus.some((t) => t.status === 'confirm-needed'),
     [dataStatus],
@@ -2746,6 +2864,8 @@ export default function App() {
               onExportPreflight={(report) => void handleExportPreflight(report)}
               onApplySuggestion={handleApplySuggestion}
               onRevertSuggestion={handleRevertSuggestion}
+              notice={taskBoardNotice}
+              onShowRisk={(card) => setRiskCard(card)}
               onToast={setToast}
             />
           )}
@@ -2837,6 +2957,7 @@ export default function App() {
           onExport={() => void handleExportReview()}
         />
       )}
+      {riskCard && <RiskModal card={riskCard} onClose={() => setRiskCard(null)} />}
       {toast && <div className="toast show">{toast}</div>}
     </div>
   );
