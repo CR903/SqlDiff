@@ -4,6 +4,12 @@
 
 用法说明见 [`README.md`](./README.md)，日志模板见 [`template.md`](./template.md)。
 
+## 2027-01
+
+| 日期 | 任务 | 一句话 |
+|---|---|---|
+| 2027-01-01 | [p1-multi-engine](./daily/2027-01-01_p1-multi-engine.md) | P1-1 多引擎第一步：新增 engine 注册表与 NodeMeta.engine 全链路、主进程 mysql/mariadb 与 PostgreSQL（pg + SSH 隧道 + pg_catalog 规范 DDL）适配层、PG 方言结构 diff/数据 SQL/导出适配、跨引擎双重拒绝与 PG Preflight 拒绝；新增 109 项（81 文件/1329 项全绿）+ 无头 smoke；真实 DB 未实测已记录 |
+
 ## 2026-12
 
 | 日期 | 任务 | 一句话 |
