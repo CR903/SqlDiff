@@ -26,6 +26,13 @@ export function formatSqlSafe(sql: string): string {
   }
 }
 
+/** 剪贴板承载上限（字符数）：超过则拦截复制并引导导出 .sql，避免巨大文本粘贴失败。 */
+export const CLIPBOARD_COPY_MAX_CHARS = 1_000_000;
+
+export function exceedsClipboardLimit(text: string, limit = CLIPBOARD_COPY_MAX_CHARS): boolean {
+  return text.length > limit;
+}
+
 /** 导出/复制文本：头注释（A/B/时间）+ DROP→CREATE→CHANGE 顺序（items 应已排序，函数内再排保底）。 */
 export function buildExportText(
   items: DiffItem[],

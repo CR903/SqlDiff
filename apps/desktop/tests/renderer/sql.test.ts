@@ -1,13 +1,22 @@
 // M5 回归：SQL 高亮不嵌套 + 导出文本顺序/头注释（AC5 批量复制与所见一致，AC6 头注释+顺序）。
 import { describe, expect, it } from 'vitest';
 import type { DiffItem } from '../../src-core/types';
-import { buildExportText, highlightSql } from '../../src-renderer/sql';
+import { CLIPBOARD_COPY_MAX_CHARS, buildExportText, exceedsClipboardLimit, highlightSql } from '../../src-renderer/sql';
 
 function spanBalance(html: string): boolean {
   const open = html.match(/<span/g)?.length ?? 0;
   const close = html.match(/<\/span>/g)?.length ?? 0;
   return open === close;
 }
+
+describe('exceedsClipboardLimit', () => {
+  it('达到上限不拦截，超过上限拦截', () => {
+    expect(CLIPBOARD_COPY_MAX_CHARS).toBeGreaterThan(0);
+    expect(exceedsClipboardLimit('a'.repeat(CLIPBOARD_COPY_MAX_CHARS))).toBe(false);
+    expect(exceedsClipboardLimit('a'.repeat(CLIPBOARD_COPY_MAX_CHARS + 1))).toBe(true);
+    expect(exceedsClipboardLimit('abcdef', 5)).toBe(true);
+  });
+});
 
 describe('highlightSql', () => {
   it('关键字高亮且标签配平', () => {

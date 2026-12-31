@@ -12,6 +12,7 @@ import type { DataTableLists, DBeaverExportResult, DatagripExportResult, NodeCre
 import {
   buildExportText,
   copyText,
+  exceedsClipboardLimit,
   exportSavedMessage,
   highlightSql,
   saveTextFile,
@@ -56,10 +57,10 @@ const LEFT_TABS: Array<{ value: LeftTab; label: string }> = [
 ];
 
 /**
- * 单张任务卡的 SQL 预览渲染上限（沿用旧预览性能约束）：
- * 大结果集全量 highlightSql 会产生数万 DOM 节点；预览限量，复制/导出/审查仍基于全量。
+ * 任务卡 SQL 预览每次渲染/下拉加载的页大小：
+ * 避免一次性高亮全量 SQL 产生数万 DOM 节点；滚动到底部再加载下一页，复制/导出/审查仍基于全量。
  */
-const TASK_SQL_PREVIEW_CAP = 30;
+const TASK_SQL_PAGE_SIZE = 30;
 
 function riskClass(risk: string): string {
   if (risk === 'high') return 'risk-high';
@@ -1000,15 +1001,22 @@ function TaskCard({
   const items = card.items;
   const title = ruleLabel(card.rule);
   const hasDrop = items.some((it) => it.changeType === 'DROP');
-  const capped = items.length > TASK_SQL_PREVIEW_CAP;
+  const [visibleCount, setVisibleCount] = useState(() => Math.min(items.length, TASK_SQL_PAGE_SIZE));
+  const shownCount = Math.min(visibleCount, items.length);
+  const capped = shownCount < items.length;
+
+  useEffect(() => {
+    setVisibleCount(Math.min(items.length, TASK_SQL_PAGE_SIZE));
+  }, [items]);
+
   const previewText = useMemo(() => {
     if (items.length === 0) return '';
-    return buildExportText(items.slice(0, TASK_SQL_PREVIEW_CAP), {
+    return buildExportText(items.slice(0, shownCount), {
       aName,
       bName,
       at: new Date().toISOString(),
     });
-  }, [items, aName, bName]);
+  }, [items, shownCount, aName, bName]);
   const highlighted = useMemo(() => highlightSql(previewText), [previewText]);
   const maxRisk = items.some((it) => it.risk === 'high')
     ? 'high'
@@ -1019,17 +1027,6 @@ function TaskCard({
   const confirmDrop = (): boolean => {
     if (!hasDrop) return true;
     return window.confirm(`「${title}」含 DROP 高危语句，执行前请备份。确认复制吗？`);
-  };
-
-  const handleCopy = async (): Promise<void> => {
-    if (items.length === 0) {
-      onToast('该任务卡暂无可复制的 SQL');
-      return;
-    }
-    if (!confirmDrop()) return;
-    const fullText = buildExportText(items, { aName, bName, at: new Date().toISOString() });
-    const ok = await copyText(fullText);
-    onToast(ok ? `已复制「${title}」${items.length} 条 SQL 到剪贴板` : '复制失败：无剪贴板权限');
   };
 
   const handleExport = async (): Promise<void> => {
@@ -1056,6 +1053,34 @@ function TaskCard({
     }
   };
 
+  const handleCopy = async (): Promise<void> => {
+    if (items.length === 0) {
+      onToast('该任务卡暂无可复制的 SQL');
+      return;
+    }
+    const fullText = buildExportText(items, { aName, bName, at: new Date().toISOString() });
+    if (exceedsClipboardLimit(fullText)) {
+      const kb = Math.ceil(fullText.length / 1024);
+      const goExport = window.confirm(
+        `共 ${items.length} 条 SQL（约 ${kb} KB），超出剪贴板承载上限。\n是否改为导出 .sql？`,
+      );
+      if (goExport) await handleExport();
+      else onToast('内容过大，请使用「导出 .sql」');
+      return;
+    }
+    if (!confirmDrop()) return;
+    const ok = await copyText(fullText);
+    onToast(ok ? `已复制全部 ${items.length} 条` : '复制失败，请改用「导出 .sql」');
+  };
+
+  const handleSqlScroll = (e: React.UIEvent<HTMLPreElement>): void => {
+    if (visibleCount >= items.length) return;
+    const el = e.currentTarget;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 64) {
+      setVisibleCount((c) => Math.min(items.length, c + TASK_SQL_PAGE_SIZE));
+    }
+  };
+
   return (
     <div className="card task-card" role="article" aria-label={`任务卡 ${title}`}>
       <div className="task-card-head">
@@ -1071,12 +1096,13 @@ function TaskCard({
         {items.length === 0
           ? '无命中'
           : capped
-            ? `前 ${TASK_SQL_PREVIEW_CAP} / 共 ${items.length} 条`
+            ? `已显示 ${shownCount} / 共 ${items.length} 条 · 下滑加载更多`
             : `共 ${items.length} 条`}
       </div>
       {items.length > 0 ? (
         <pre
           className="sql-view task-sql-view"
+          onScroll={handleSqlScroll}
           dangerouslySetInnerHTML={{ __html: highlighted }}
         />
       ) : (

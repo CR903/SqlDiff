@@ -19,7 +19,7 @@ This directory covers the React renderer in `apps/desktop/src-renderer`. The UI 
 - Decide whether a value is cross-component domain state, component-local UI state, or derived data. Follow the split in `src-renderer/store.ts` and `App.tsx` rather than putting everything in Zustand.
 - Scenario rules are the only structure-filtering model: `src-core/scenario.ts` derives logical object/action per `DiffItem`, and `buildScenarioTaskCards` derives the task board groups from `effectiveItems`, `scenarios`, and `selectedScenarioIds`. Do not reintroduce the old `DiffTable` tab/object/aspect/verb filter chain.
 - Compare scope is scenario-driven (`requiredScopesForScenarios`): table/column/index rules require the `table` scope, view/procedure/function map to themselves, data rules set `includeData`. Scenario config persists only in renderer localStorage (`sqldiff.scenarios.v1`, `sqldiff.selectedScenarios.v1`); never store secrets.
-- Each task card owns copy/export for its full rule items (preview capped at 30 statements), opens a per-card review preview (manifest JSON + Markdown export), and runs per-card Preflight (only cards with table-level DDL; results keyed by card and cleared on new compare/scenario edits). See [State Management](./state-management.md).
+- Each task card owns copy/export for its full rule items (preview loads 30 statements per page on scroll; copy intercepted above clipboard limit toward export), opens a per-card review preview (manifest JSON + Markdown export), and runs per-card Preflight (only cards with table-level DDL; results keyed by card and cleared on new compare/scenario edits). See [State Management](./state-management.md).
 - For an IPC change, update `src-main/preload.ts`, `src-core/types.ts` when the domain contract changes, the main handler, and renderer callers together.
 - For `CompareResult` producers and consumers, follow the [Result Source and Coverage Contract](./type-safety.md#result-source-and-coverage-contract): every producer sets `source`, and both coverage gaps and a silently narrowed comparison scope must stay visible instead of being read as "no difference" or "fully checked".
 - For DBeaver export, follow [DBeaver Export Contract](../backend/dbeaver-export.md): the selection modal owns local selection, the store owns IPC, and the download must stay topology-only.
@@ -40,7 +40,7 @@ npm run build
 
 Then review that:
 
-- task cards and bulk copy/export use the same effective rule items (`effectiveItems` + `buildScenarioTaskCards`), preview is capped at 30 statements, and copy/export remain full-card; review manifests are built from the card's effective items with `recountStats`;
+- task cards and bulk copy/export use the same effective rule items (`effectiveItems` + `buildScenarioTaskCards`), preview loads 30-statement pages on scroll, and copy/export remain full-card; review manifests are built from the card's effective items with `recountStats`;
 - scenario config only contains names/rules and persists under the two scenario localStorage keys; the left pane has no horizontal overflow for long hosts;
 - effects remove listeners, timers, and progress subscriptions;
 - real secrets are transient form state only and never enter local storage or exported plaintext;
