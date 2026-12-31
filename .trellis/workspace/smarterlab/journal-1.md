@@ -669,3 +669,25 @@ sql-linkage：`deriveSuggestedEdits`/`applySuggestedEdit` 纯函数 + executive"
 ### Status
 
 [OK] **Completed**
+
+
+## Session 27: 结构筛选重构为场景任务板
+<!-- trellis-session: v=2 fp=cfdeb1360c8875b4 -->
+
+**Date**: 2026-12-31
+**Task**: 结构筛选重构为场景任务板
+**Branch**: `main`
+
+### Summary
+
+场景模型(src-core/scenario.ts) + 场景驱动对比范围 + 每规则一卡横向任务板；每卡复制/导出/审查预览/preflight 按卡隔离；移除右侧 SqlPreview 与旧 DiffTable；修复左栏长 host 横向溢出；单测 941 项全绿，无头/Electron smoke 通过；spec 与开发日志同步，P2 知识沉淀 refactor-guardrails.md
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `860c6f4` | feat: 结构筛选重构为场景任务板（场景驱动对比 + 按卡脚本操作） |
+
+### Status
+
+[OK] **Completed**
