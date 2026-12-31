@@ -10,6 +10,8 @@ import {
   isUpdateBusy,
   resolveUpdateAction,
   updateActionLabel,
+  updateButtonLabel,
+  updateButtonTitle,
   updateModeDescription,
   updateModeLabel,
   updateStatusText,
@@ -164,5 +166,24 @@ describe('resolveUpdateAction / updateActionLabel', () => {
     ).toBe('打开安装包');
     expect(updateActionLabel('open-release', state())).toBe('打开发布页');
     expect(updateActionLabel('none', state())).toBe('');
+  });
+});
+
+
+describe('topbar update button highlight helpers', () => {
+  it('labels busy / has-update / default states', () => {
+    expect(updateButtonLabel(false, false)).toBe('检查更新');
+    expect(updateButtonLabel(true, false)).toBe('检查中');
+    expect(updateButtonLabel(false, true)).toBe('有更新');
+    expect(updateButtonLabel(true, true)).toBe('检查中');
+  });
+
+  it('titles include the detected version when highlighted', () => {
+    expect(updateButtonTitle({ busy: true, hasUpdate: false })).toBe('正在检查更新…');
+    expect(updateButtonTitle({ busy: false, hasUpdate: false })).toBe('检查更新');
+    expect(updateButtonTitle({ busy: false, hasUpdate: true, version: '0.2.0' })).toBe(
+      '发现新版本 v0.2.0，点击查看',
+    );
+    expect(updateButtonTitle({ busy: false, hasUpdate: true })).toBe('发现新版本，点击查看');
   });
 });

@@ -22,6 +22,36 @@ export interface ReleaseAsset {
   name: string;
   browser_download_url: string;
   size?: number;
+  /** GitHub Release API 提供的 `sha256:<hex>` 摘要（用于镜像加速下载后的完整性校验）。 */
+  digest?: string;
+}
+
+/** 下载加速镜像前缀（仅当 GitHub API 提供 sha256 摘要时才启用，并在下载完成后校验）。 */
+export const UPDATE_MIRROR_PREFIXES: ReadonlyArray<string> = [
+  'https://gh-proxy.org/',
+  'https://gh-proxy.com/',
+];
+
+/** 解析 GitHub Release asset digest 中的 sha256（返回小写 64 位 hex；非 sha256/非法返回 null）。 */
+export function parseAssetSha256(digest: unknown): string | null {
+  if (typeof digest !== 'string') return null;
+  const m = /^sha256:([0-9a-fA-F]{64})$/.exec(digest.trim());
+  return m ? m[1].toLowerCase() : null;
+}
+
+/**
+ * 构造下载候选 URL（按顺序尝试）：
+ * - 原始地址必须通过 GitHub 域名白名单；
+ * - 仅当资产带合法 sha256 摘要时，先尝试镜像加速地址，最后回退官方直连（校验失败会丢弃并继续下一个候选）；
+ * - 没有摘要时只允许官方直连，防止未校验的第三方内容被安装。
+ */
+export function buildDownloadCandidates(
+  asset: Pick<ReleaseAsset, 'browser_download_url' | 'digest'>,
+): string[] {
+  const direct = asset.browser_download_url;
+  if (!isAllowedDownloadUrl(direct)) return [];
+  if (!parseAssetSha256(asset.digest)) return [direct];
+  return [...UPDATE_MIRROR_PREFIXES.map((prefix) => `${prefix}${direct}`), direct];
 }
 
 export interface ReleaseInfo {
@@ -106,6 +136,10 @@ function parseAsset(raw: unknown): ReleaseAsset | null {
   };
   if (typeof raw.size === 'number' && Number.isFinite(raw.size) && raw.size >= 0) {
     asset.size = raw.size;
+  }
+  if (typeof raw.digest === 'string') {
+    const sha256 = parseAssetSha256(raw.digest);
+    if (sha256) asset.digest = `sha256:${sha256}`;
   }
   return asset;
 }

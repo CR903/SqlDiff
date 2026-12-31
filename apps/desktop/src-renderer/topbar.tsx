@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import type { NodeMeta } from '../src-core/types';
 import type { ResolvedTheme, ThemeMode } from '../src-core/appearance';
+import { updateButtonLabel, updateButtonTitle } from './update-text';
 import type { SettingsSection } from './settings-drawer';
 
 type MenuEntry =
@@ -220,6 +221,7 @@ export interface TopbarProps {
   onCheckUpdate: () => void;
   updateBusy: boolean;
   updateBadge: boolean;
+  updateVersion?: string | null;
   themeMode: ThemeMode;
   resolvedTheme: ResolvedTheme;
   onSetThemeMode: (mode: ThemeMode) => void;
@@ -241,6 +243,7 @@ export function Topbar({
   onCheckUpdate,
   updateBusy,
   updateBadge,
+  updateVersion,
   themeMode,
   resolvedTheme,
   onSetThemeMode,
@@ -382,19 +385,25 @@ export function Topbar({
         <div className="topbar-group" role="group" aria-label="系统入口">
           <button
             type="button"
-            className="topbar-btn topbar-btn-update"
+            className={
+              updateBadge
+                ? 'topbar-btn topbar-btn-update topbar-btn-update-available'
+                : 'topbar-btn topbar-btn-update'
+            }
             onClick={onCheckUpdate}
             disabled={updateBusy}
             aria-label="检查更新"
-            title={updateBusy ? '正在检查更新…' : '检查更新'}
+            title={updateButtonTitle({ busy: updateBusy, hasUpdate: updateBadge, version: updateVersion })}
           >
             <RefreshCw
               size={14}
               className={updateBusy ? 'topbar-btn-icon topbar-btn-spin' : 'topbar-btn-icon'}
               aria-hidden="true"
             />
-            <span className="topbar-btn-label">检查更新</span>
-            {updateBadge && <span className="topbar-btn-badge" aria-hidden="true" />}
+            <span className="topbar-btn-label">{updateButtonLabel(updateBusy, updateBadge)}</span>
+            {updateBadge && (
+              <span className="topbar-btn-badge topbar-btn-badge-pulse" aria-hidden="true" />
+            )}
           </button>
           <MenuButton
             label="主题"

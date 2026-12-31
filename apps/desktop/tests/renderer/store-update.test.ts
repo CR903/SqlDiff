@@ -59,6 +59,7 @@ interface UpdateStubState {
   installResult?: boolean;
   openReleaseResult?: boolean;
   throwOnCheck?: boolean;
+  deferredCheck?: Promise<UpdateSnapshot>;
 }
 
 let storage: ReturnType<typeof memoryStorage>;
@@ -69,6 +70,11 @@ function makeUpdateApi(stub: UpdateStubState): SqlDiffApi {
     check: async (input?: { manual?: boolean }) => {
       stub.checkCalls.push(input ?? {});
       if (stub.throwOnCheck) throw new Error('ipc exploded');
+      if (stub.deferredCheck) {
+        const snap = await stub.deferredCheck;
+        stub.snapshot = snap;
+        return snap;
+      }
       const snap = stub.checkResult ?? snapshot();
       stub.snapshot = snap;
       return snap;
@@ -179,17 +185,46 @@ describe('checkUpdate', () => {
     expect(useDesktopStore.getState().updateDialogOpen).toBe(true);
   });
 
-  it('manual check not-available shows the latest toast and keeps dialog closed', async () => {
+  it('manual check opens the dialog immediately with a checking state before IPC resolves', async () => {
+    let resolveCheck!: (s: UpdateSnapshot) => void;
+    const deferred = new Promise<UpdateSnapshot>((resolve) => {
+      resolveCheck = resolve;
+    });
+    const initial = snapshot({
+      state: { phase: 'idle', mode: 'download', currentVersion: '0.1.1' },
+    });
+    const stub = makeStub({ snapshot: initial, deferredCheck: deferred });
+    useDesktopStore.setState({ updateSnapshot: initial });
+    vi.stubGlobal('window', { sqldiff: makeUpdateApi(stub) });
+
+    const pending = useDesktopStore.getState().checkUpdate({ manual: true });
+    // 同步阶段就应打开弹窗并切到 checking（不等网络）
+    expect(useDesktopStore.getState().updateDialogOpen).toBe(true);
+    expect(useDesktopStore.getState().updateSnapshot?.state.phase).toBe('checking');
+    expect(stub.checkCalls).toEqual([{ manual: true }]);
+
+    const available = snapshot({
+      state: { phase: 'available', mode: 'download', currentVersion: '0.1.1', info: INFO },
+    });
+    resolveCheck(available);
+    const result = await pending;
+    expect(result?.state.phase).toBe('available');
+    expect(useDesktopStore.getState().updateSnapshot?.state.phase).toBe('available');
+    expect(useDesktopStore.getState().updateDialogOpen).toBe(true);
+  });
+
+  it('manual check not-available keeps the dialog open and shows the latest toast', async () => {
     const stub = makeStub({
       checkResult: snapshot({ state: { phase: 'not-available', mode: 'dev', currentVersion: '0.1.1' } }),
     });
     vi.stubGlobal('window', { sqldiff: makeUpdateApi(stub) });
     await useDesktopStore.getState().checkUpdate({ manual: true });
     expect(useDesktopStore.getState().toast).toBe('已是最新版本');
-    expect(useDesktopStore.getState().updateDialogOpen).toBe(false);
+    expect(useDesktopStore.getState().updateDialogOpen).toBe(true);
+    expect(useDesktopStore.getState().updateSnapshot?.state.phase).toBe('not-available');
   });
 
-  it('manual check error shows a readable toast', async () => {
+  it('manual check error keeps the dialog open and shows a readable toast', async () => {
     const stub = makeStub({
       checkResult: snapshot({
         state: {
@@ -205,15 +240,19 @@ describe('checkUpdate', () => {
     expect(useDesktopStore.getState().toast).toBe(
       '检查更新失败：无法连接 GitHub，请检查网络后重试',
     );
-    expect(useDesktopStore.getState().updateDialogOpen).toBe(false);
+    expect(useDesktopStore.getState().updateDialogOpen).toBe(true);
+    expect(useDesktopStore.getState().updateSnapshot?.state.phase).toBe('error');
   });
 
-  it('manual check IPC rejection surfaces sanitized error toast', async () => {
+  it('manual check IPC rejection surfaces sanitized error toast and error state in dialog', async () => {
     const stub = makeStub({ throwOnCheck: true });
     vi.stubGlobal('window', { sqldiff: makeUpdateApi(stub) });
     const result = await useDesktopStore.getState().checkUpdate({ manual: true });
     expect(result).toBeNull();
     expect(useDesktopStore.getState().toast).toContain('检查更新失败');
+    expect(useDesktopStore.getState().updateDialogOpen).toBe(true);
+    expect(useDesktopStore.getState().updateSnapshot?.state.phase).toBe('error');
+    expect(useDesktopStore.getState().updateSnapshot?.state.error).toContain('ipc exploded');
   });
 
   it('automatic check updates the snapshot silently (no dialog, no toast)', async () => {

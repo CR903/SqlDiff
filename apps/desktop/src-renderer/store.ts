@@ -1534,6 +1534,32 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       if (manual) set({ toast: '当前为预览模式（无主进程），无法检查更新' });
       return null;
     }
+    if (manual) {
+      // 先打开弹窗并乐观切到 checking，避免网络慢时点击无反馈；真实状态由主进程事件/结果覆盖。
+      let base = get().updateSnapshot;
+      if (!base) {
+        try {
+          const fetched = await api.update.getState();
+          if (fetched) {
+            base = fetched;
+            set({ updateSnapshot: fetched });
+          }
+        } catch {
+          // 忽略：弹窗仍会以 checking 状态打开。
+        }
+      }
+      if (base) {
+        set({
+          updateDialogOpen: true,
+          updateSnapshot: {
+            ...base,
+            state: { ...base.state, phase: 'checking', error: undefined, progress: undefined },
+          },
+        });
+      } else {
+        set({ updateDialogOpen: true });
+      }
+    }
     try {
       const snapshot = await api.update.check({ manual });
       set({ updateSnapshot: snapshot });
@@ -1548,7 +1574,25 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       }
       return snapshot;
     } catch (err) {
-      if (manual) set({ toast: `检查更新失败：${sanitizeIpcError(err)}` });
+      const message = sanitizeIpcError(err);
+      if (manual) {
+        set((s) => ({
+          toast: `检查更新失败：${message}`,
+          ...(s.updateSnapshot
+            ? {
+                updateSnapshot: {
+                  ...s.updateSnapshot,
+                  state: {
+                    ...s.updateSnapshot.state,
+                    phase: 'error' as const,
+                    error: message,
+                    progress: undefined,
+                  },
+                },
+              }
+            : {}),
+        }));
+      }
       return null;
     }
   },

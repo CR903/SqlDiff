@@ -170,7 +170,7 @@ export function UpdateSettingsPanel(): JSX.Element {
           <span className="sync-check-main">
             <span className="sync-check-label">自动检查更新</span>
             <span className="sync-check-desc">
-              启动后延迟约 10 秒检查一次，之后每 24 小时检查一次；遇到已忽略版本时静默跳过，失败不弹窗。关闭后不再自动发起检查请求。
+              启动后约 3 秒检查一次，之后每小时检查一次；发现新版本会高亮顶部「检查更新」并显示「有更新」。遇到已忽略版本时静默跳过，失败不弹窗；关闭后不再自动发起检查请求。
             </span>
           </span>
         </label>
@@ -268,6 +268,7 @@ export function UpdateSettingsPanel(): JSX.Element {
 
 export function UpdateDialog({ onClose }: { onClose: () => void }): JSX.Element | null {
   const snapshot = useDesktopStore((s) => s.updateSnapshot);
+  const checkUpdate = useDesktopStore((s) => s.checkUpdate);
   const downloadUpdate = useDesktopStore((s) => s.downloadUpdate);
   const installUpdate = useDesktopStore((s) => s.installUpdate);
   const setUpdatePrefs = useDesktopStore((s) => s.setUpdatePrefs);
@@ -289,14 +290,29 @@ export function UpdateDialog({ onClose }: { onClose: () => void }): JSX.Element 
   const state = snapshot?.state;
   const prefs = snapshot?.prefs;
   const info = state?.info;
-  if (!state || !info) return null;
-
-  const mode = snapshot?.mode ?? state.mode;
-  const phase = state.phase;
+  const mode = snapshot?.mode ?? state?.mode ?? 'dev';
+  const phase = state?.phase ?? 'checking';
   const busy = isUpdateBusy(state);
   const action = resolveUpdateAction(state);
-  const ignored = prefs?.ignoredVersion === info.version;
-  const percent = state.progress?.percent ?? 0;
+  const ignored = info !== undefined && prefs?.ignoredVersion === info.version;
+  const percent = state?.progress?.percent ?? 0;
+  const checking = !state || phase === 'checking';
+  const latest = phase === 'not-available';
+  const checkFailed = phase === 'error' && !info;
+  const showReleaseInfo =
+    Boolean(info) &&
+    (phase === 'available' ||
+      phase === 'downloading' ||
+      phase === 'downloaded' ||
+      phase === 'error');
+  const title =
+    showReleaseInfo && info
+      ? `发现新版本 v${info.version}`
+      : checkFailed
+        ? '检查更新失败'
+        : latest
+          ? '已是最新版本'
+          : '检查更新';
 
   const runAction = (kind: UpdateActionKind): void => {
     if (kind === 'download') void downloadUpdate();
@@ -314,8 +330,12 @@ export function UpdateDialog({ onClose }: { onClose: () => void }): JSX.Element 
       <div className="modal update-dialog" role="dialog" aria-modal="true" aria-label="更新提示">
         <div className="modal-head">
           <div className="modal-title">
-            <RefreshCw size={15} aria-hidden="true" />
-            发现新版本 v{info.version}
+            <RefreshCw
+              size={15}
+              className={checking ? 'update-spin' : undefined}
+              aria-hidden="true"
+            />
+            {title}
           </div>
           <button
             type="button"
@@ -329,39 +349,62 @@ export function UpdateDialog({ onClose }: { onClose: () => void }): JSX.Element 
         </div>
 
         <div className="update-dialog-meta">
-          <span>当前版本 v{state.currentVersion}</span>
-          {info.publishedAt && <span>发布日期 {formatPublishedAt(info.publishedAt)}</span>}
+          <span>当前版本 v{state?.currentVersion ?? '-'}</span>
+          {showReleaseInfo && info?.publishedAt && (
+            <span>发布日期 {formatPublishedAt(info.publishedAt)}</span>
+          )}
           <span className="sync-status-badge">{updateModeLabel(mode)}</span>
         </div>
 
-        <div className="update-notes-block">
-          <div className="settings-field-title">更新日志</div>
-          {info.notes.trim() ? (
-            <pre className="update-notes">{info.notes}</pre>
-          ) : (
-            <pre className="update-notes update-notes-empty">（无更新日志）</pre>
-          )}
-        </div>
-
-        {phase === 'downloading' && (
-          <UpdateProgressBar percent={percent} text={formatUpdateProgress(state.progress)} />
+        {checking && (
+          <div className="update-check-state" role="status" aria-live="polite">
+            <RefreshCw size={15} className="update-spin" aria-hidden="true" />
+            <span>正在检查 GitHub Releases 上的最新版本…</span>
+          </div>
         )}
-        {state.error && (
+        {latest && (
+          <div className="sync-note-ok" role="status">
+            已是最新版本（当前 v{state?.currentVersion ?? '-'}）。
+          </div>
+        )}
+        {checkFailed && (
           <div className="form-err" role="alert">
-            {state.error}
+            {state?.error ?? '检查更新失败，请稍后重试'}
           </div>
         )}
-        {phase === 'downloaded' && (
-          <div className="sync-note-ok">
-            {mode === 'updater'
-              ? '更新已下载完成，点击「重启并安装」即可完成更新。'
-              : '安装包已下载完成，点击「打开安装包」后请将 SqlDiff 拖入 Applications 覆盖。'}
-          </div>
+
+        {showReleaseInfo && info && (
+          <>
+            <div className="update-notes-block">
+              <div className="settings-field-title">更新日志</div>
+              {info.notes.trim() ? (
+                <pre className="update-notes">{info.notes}</pre>
+              ) : (
+                <pre className="update-notes update-notes-empty">（无更新日志）</pre>
+              )}
+            </div>
+
+            {phase === 'downloading' && (
+              <UpdateProgressBar percent={percent} text={formatUpdateProgress(state?.progress)} />
+            )}
+            {state?.error && (
+              <div className="form-err" role="alert">
+                {state.error}
+              </div>
+            )}
+            {phase === 'downloaded' && (
+              <div className="sync-note-ok">
+                {mode === 'updater'
+                  ? '更新已下载完成，点击「重启并安装」即可完成更新。'
+                  : '安装包已下载完成，点击「打开安装包」后请将 SqlDiff 拖入 Applications 覆盖。'}
+              </div>
+            )}
+            {state?.fallbackReason && <div className="sync-warning">{state.fallbackReason}</div>}
+          </>
         )}
-        {state.fallbackReason && <div className="sync-warning">{state.fallbackReason}</div>}
 
         <div className="modal-actions">
-          {action !== 'open-release' && (
+          {!checking && (action !== 'open-release' || checkFailed) && (
             <button
               type="button"
               className="link-btn"
@@ -372,29 +415,53 @@ export function UpdateDialog({ onClose }: { onClose: () => void }): JSX.Element 
             </button>
           )}
           <span className="modal-actions-right">
-            {phase === 'available' && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => void setUpdatePrefs({ ignoredVersion: ignored ? null : info.version })}
-              >
-                {ignored ? '取消忽略' : '忽略此版本'}
-              </button>
-            )}
-            <button type="button" className="btn btn-sm" onClick={onClose}>
-              关闭
-            </button>
-            {action !== 'none' && (
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                disabled={busy}
-                onClick={() => runAction(action)}
-              >
-                <UpdateActionIcon kind={action} />
-                {action === 'download' && phase === 'downloading'
-                  ? `下载中 ${Math.round(percent)}%`
-                  : updateActionLabel(action, state)}
+            {checkFailed ? (
+              <>
+                <button type="button" className="btn btn-sm" onClick={onClose}>
+                  关闭
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => void checkUpdate({ manual: true })}
+                >
+                  <RefreshCw size={13} aria-hidden="true" />
+                  重新检查
+                </button>
+              </>
+            ) : showReleaseInfo && info ? (
+              <>
+                {phase === 'available' && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() =>
+                      void setUpdatePrefs({ ignoredVersion: ignored ? null : info.version })
+                    }
+                  >
+                    {ignored ? '取消忽略' : '忽略此版本'}
+                  </button>
+                )}
+                <button type="button" className="btn btn-sm" onClick={onClose}>
+                  关闭
+                </button>
+                {action !== 'none' && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    disabled={busy}
+                    onClick={() => runAction(action)}
+                  >
+                    <UpdateActionIcon kind={action} />
+                    {action === 'download' && phase === 'downloading'
+                      ? `下载中 ${Math.round(percent)}%`
+                      : updateActionLabel(action, state)}
+                  </button>
+                )}
+              </>
+            ) : (
+              <button type="button" className="btn btn-sm" onClick={onClose}>
+                关闭
               </button>
             )}
           </span>

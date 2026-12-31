@@ -2,6 +2,7 @@
 // 覆盖：模式判定、GitHub API 检查/错误/限流、忽略版本、updater 事件与降级、超时降级、
 // 下载进度/落盘/失败清理/白名单/无匹配资产、install/openRelease、偏好读写与校验、定时器注册清理。
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -598,7 +599,7 @@ describe('update prefs', () => {
 });
 
 describe('auto check timers', () => {
-  it('registers startup (10s) + 24h interval timers when autoCheck is enabled', () => {
+  it('registers startup (3s) + 1h interval timers when autoCheck is enabled', () => {
     const h = downloadHarness();
     const timeouts = h.timers.activeByKind('timeout');
     const intervals = h.timers.activeByKind('interval');
@@ -1027,5 +1028,123 @@ describe('download mode (unsigned macOS fallback)', () => {
     expect(h.shell.openedUrls).toEqual([RELEASE_PAGE_URL]);
     h.shell.openExternalError = new Error('denied');
     expect(await h.manager.openRelease()).toBe(false);
+  });
+});
+
+
+describe('GitHub API check timeout', () => {
+  it('aborts the check request after checkTimeoutMs and reports a readable timeout error', async () => {
+    const fetchFn: UpdateFetchLike = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+    const h = downloadHarness({ fetchFn, autoCheck: false, checkTimeoutMs: 5000 });
+    const pending = h.manager.check({ manual: true });
+    const timer = h.timers.activeByKind('timeout').find((t) => t.ms === 5000);
+    expect(timer).toBeTruthy();
+    timer?.cb();
+    const snap = await pending;
+    expect(snap.state.phase).toBe('error');
+    expect(snap.state.error ?? '').toContain('超时');
+  });
+});
+
+describe('download acceleration with sha256 verification', () => {
+  const CONTENT = 'AAAABBBBCCCC';
+  const DIGEST = `sha256:${createHash('sha256').update(CONTENT).digest('hex')}`;
+  const DIRECT_URL =
+    'https://github.com/CR903/SqlDiff/releases/download/v0.2.0/SqlDiff-0.2.0-arm64.dmg';
+  const MIRROR_URL = `https://gh-proxy.org/${DIRECT_URL}`;
+  const MIRROR2_URL = `https://gh-proxy.com/${DIRECT_URL}`;
+
+  function releaseWithDigest(digest = DIGEST): Record<string, unknown> {
+    return releaseJson({
+      assets: [
+        {
+          name: 'SqlDiff-0.2.0-arm64.dmg',
+          browser_download_url: DIRECT_URL,
+          size: CONTENT.length,
+          digest,
+        },
+      ],
+    });
+  }
+
+  it('prefers the mirror first when a digest exists and verifies the downloaded bytes', async () => {
+    const assetCalls: string[] = [];
+    const fetchFn = makeFetch((url) => {
+      if (url.includes('api.github.com')) return jsonResponse(releaseWithDigest());
+      assetCalls.push(url);
+      if (url === MIRROR_URL) return streamResponse(['AAAA', 'BBBB', 'CCCC'], { contentLength: 12 });
+      return streamResponse([], { status: 500 });
+    }).fetchFn;
+    const h = downloadHarness({ fetchFn, autoCheck: false });
+    await h.manager.check({ manual: true });
+    const snap = await h.manager.download();
+    expect(snap.state.phase).toBe('downloaded');
+    expect(assetCalls).toEqual([MIRROR_URL]);
+    expect(fs.readFileSync(snap.state.downloadedPath as string, 'utf8')).toBe(CONTENT);
+  });
+
+  it('falls back to the direct GitHub URL when the mirror returns an HTTP error', async () => {
+    const assetCalls: string[] = [];
+    const fetchFn = makeFetch((url) => {
+      if (url.includes('api.github.com')) return jsonResponse(releaseWithDigest());
+      assetCalls.push(url);
+      if (url === MIRROR_URL) return streamResponse([], { status: 500 });
+      if (url === DIRECT_URL) return streamResponse(['AAAA', 'BBBB', 'CCCC'], { contentLength: 12 });
+      return streamResponse([], { status: 500 });
+    }).fetchFn;
+    const h = downloadHarness({ fetchFn, autoCheck: false });
+    await h.manager.check({ manual: true });
+    const snap = await h.manager.download();
+    expect(snap.state.phase).toBe('downloaded');
+    expect(assetCalls).toEqual([MIRROR_URL, MIRROR2_URL, DIRECT_URL]);
+    expect(fs.readFileSync(snap.state.downloadedPath as string, 'utf8')).toBe(CONTENT);
+  });
+
+  it('rejects mirror content whose sha256 mismatches and falls back to the verified direct download', async () => {
+    const assetCalls: string[] = [];
+    const fetchFn = makeFetch((url) => {
+      if (url.includes('api.github.com')) return jsonResponse(releaseWithDigest());
+      assetCalls.push(url);
+      if (url === MIRROR_URL) return streamResponse(['XXXX', 'YYYY', 'ZZZZ'], { contentLength: 12 });
+      if (url === DIRECT_URL) return streamResponse(['AAAA', 'BBBB', 'CCCC'], { contentLength: 12 });
+      return streamResponse([], { status: 500 });
+    }).fetchFn;
+    const h = downloadHarness({ fetchFn, autoCheck: false });
+    await h.manager.check({ manual: true });
+    const snap = await h.manager.download();
+    expect(snap.state.phase).toBe('downloaded');
+    expect(assetCalls).toEqual([MIRROR_URL, MIRROR2_URL, DIRECT_URL]);
+    expect(fs.readFileSync(snap.state.downloadedPath as string, 'utf8')).toBe(CONTENT);
+    expect(fs.existsSync(`${snap.state.downloadedPath}.part`)).toBe(false);
+  });
+
+  it('fails with a checksum error when every candidate fails verification and leaves no partial file', async () => {
+    const fetchFn = makeFetch((url) => {
+      if (url.includes('api.github.com')) return jsonResponse(releaseWithDigest());
+      return streamResponse(['XXXX', 'YYYY', 'ZZZZ'], { contentLength: 12 });
+    }).fetchFn;
+    const h = downloadHarness({ fetchFn, autoCheck: false });
+    await h.manager.check({ manual: true });
+    const snap = await h.manager.download();
+    expect(snap.state.phase).toBe('error');
+    expect(snap.state.error ?? '').toContain('校验失败');
+    expect(fs.readdirSync(h.downloadsDir)).toHaveLength(0);
+  });
+
+  it('uses only the direct URL when the Release asset has no digest', async () => {
+    const assetCalls: string[] = [];
+    const fetchFn = makeFetch((url) => {
+      if (url.includes('api.github.com')) return jsonResponse(releaseJson());
+      assetCalls.push(url);
+      return streamResponse(['AAAA', 'BBBB', 'CCCC'], { contentLength: 12 });
+    }).fetchFn;
+    const h = downloadHarness({ fetchFn, autoCheck: false });
+    await h.manager.check({ manual: true });
+    const snap = await h.manager.download();
+    expect(snap.state.phase).toBe('downloaded');
+    expect(assetCalls).toEqual([DIRECT_URL]);
   });
 });

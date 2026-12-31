@@ -5,9 +5,12 @@ import {
   RELEASE_API_URL,
   RELEASE_PAGE_URL,
   ReleaseParseError,
+  UPDATE_MIRROR_PREFIXES,
+  buildDownloadCandidates,
   isAllowedDownloadUrl,
   isNewerVersion,
   normalizeVersion,
+  parseAssetSha256,
   parseGithubRelease,
   parseVersion,
   pickReleaseAsset,
@@ -234,5 +237,47 @@ describe('isAllowedDownloadUrl', () => {
     expect(isAllowedDownloadUrl(123)).toBe(false);
     expect(isAllowedDownloadUrl('file:///etc/passwd')).toBe(false);
     expect(isAllowedDownloadUrl('javascript:alert(1)')).toBe(false);
+  });
+});
+
+describe('asset digest + accelerated download candidates', () => {
+  const DIRECT = 'https://github.com/CR903/SqlDiff/releases/download/v0.2.0/SqlDiff-0.2.0-arm64.dmg';
+  const SHA = 'a'.repeat(64);
+
+  it('parseAssetSha256 accepts only sha256:<64 hex> and lowercases it', () => {
+    expect(parseAssetSha256(`sha256:${SHA}`)).toBe(SHA);
+    expect(parseAssetSha256(`sha256:${'A'.repeat(64)}`)).toBe(SHA);
+    expect(parseAssetSha256(`SHA256:${SHA}`)).toBeNull();
+    expect(parseAssetSha256(`sha256:${'a'.repeat(63)}`)).toBeNull();
+    expect(parseAssetSha256('md5:abcd')).toBeNull();
+    expect(parseAssetSha256(null)).toBeNull();
+    expect(parseAssetSha256(123)).toBeNull();
+  });
+
+  it('parseGithubRelease keeps valid digest and drops invalid ones', () => {
+    const info = parseGithubRelease({
+      tag_name: 'v0.2.0',
+      html_url: 'https://github.com/CR903/SqlDiff/releases/tag/v0.2.0',
+      assets: [
+        { name: 'a.dmg', browser_download_url: DIRECT, size: 10, digest: `sha256:${'B'.repeat(64)}` },
+        { name: 'b.dmg', browser_download_url: DIRECT, digest: 'sha256:bad' },
+        { name: 'c.dmg', browser_download_url: DIRECT, digest: 42 },
+      ],
+    });
+    expect(info.assets[0].digest).toBe(`sha256:${'b'.repeat(64)}`);
+    expect(info.assets[1].digest).toBeUndefined();
+    expect(info.assets[2].digest).toBeUndefined();
+  });
+
+  it('buildDownloadCandidates uses mirrors only when a valid digest exists, with direct as last fallback', () => {
+    expect(buildDownloadCandidates({ browser_download_url: DIRECT })).toEqual([DIRECT]);
+    expect(buildDownloadCandidates({ browser_download_url: DIRECT, digest: 'sha256:bad' })).toEqual([DIRECT]);
+    expect(buildDownloadCandidates({ browser_download_url: DIRECT, digest: `sha256:${SHA}` })).toEqual([
+      ...UPDATE_MIRROR_PREFIXES.map((p) => `${p}${DIRECT}`),
+      DIRECT,
+    ]);
+    expect(
+      buildDownloadCandidates({ browser_download_url: 'https://evil.example/a.dmg', digest: `sha256:${SHA}` }),
+    ).toEqual([]);
   });
 });

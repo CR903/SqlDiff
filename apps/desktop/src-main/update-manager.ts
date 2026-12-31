@@ -11,14 +11,17 @@
 // 偏好落盘为 userData/update-settings.json（设备级明文，不参与配置同步，不含秘密）。
 
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   RELEASE_API_URL,
   RELEASE_PAGE_URL,
+  buildDownloadCandidates,
   isAllowedDownloadUrl,
   isNewerVersion,
   normalizeVersion,
+  parseAssetSha256,
   parseGithubRelease,
   pickReleaseAsset,
   type ReleaseInfo,
@@ -26,8 +29,10 @@ import {
 } from '../src-core/release';
 
 export const UPDATE_PREFS_FILE = 'update-settings.json';
-export const UPDATE_STARTUP_DELAY_MS = 10_000;
-export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+/** 启动后延迟自动检查（秒级，避免用户开窗后长时间看到未检查状态）。 */
+export const UPDATE_STARTUP_DELAY_MS = 3_000;
+/** 自动检查周期：GitHub 未认证 API 限流 60 次/小时，每小时一次足够及时且远低于限流。 */
+export const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 export const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 
 export type UpdatePhase =
@@ -102,7 +107,7 @@ export interface UpdateHttpResponse {
 
 export type UpdateFetchLike = (
   url: string,
-  init?: { headers?: Record<string, string> },
+  init?: { headers?: Record<string, string>; signal?: AbortSignal },
 ) => Promise<UpdateHttpResponse>;
 
 export interface UpdateManagerDeps {
@@ -199,6 +204,11 @@ function errorMessage(err: unknown): string {
 function clampPercent(raw: number): number {
   if (!Number.isFinite(raw)) return 0;
   return Math.max(0, Math.min(100, Math.round(raw)));
+}
+
+function totalForProgress(transferred: number, assetSize: number | undefined): number {
+  const size = typeof assetSize === 'number' && Number.isFinite(assetSize) && assetSize > 0 ? assetSize : 0;
+  return Math.max(transferred, size);
 }
 
 function toNonNegativeNumber(raw: unknown): number {
@@ -658,15 +668,26 @@ export class UpdateManager {
     let info: ReleaseInfo;
     try {
       let res: UpdateHttpResponse;
+      const controller = new AbortController();
+      let timedOut = false;
+      const timer = this.setTimeoutFn(() => {
+        timedOut = true;
+        controller.abort();
+      }, this.checkTimeoutMs);
       try {
         res = await this.fetchFn(RELEASE_API_URL, {
           headers: {
             Accept: 'application/vnd.github+json',
             'User-Agent': `SqlDiff/${this.deps.currentVersion}`,
           },
+          signal: controller.signal,
         });
       } catch {
-        throw new CheckFailure('无法连接 GitHub，请检查网络后重试');
+        throw new CheckFailure(
+          timedOut ? '连接 GitHub 超时，请检查网络后重试' : '无法连接 GitHub，请检查网络后重试',
+        );
+      } finally {
+        this.clearTimeoutFn(timer);
       }
       if (!res.ok) throw new CheckFailure(githubStatusMessage(res.status));
       let json: unknown;
@@ -773,6 +794,16 @@ export class UpdateManager {
       });
       return;
     }
+    const candidates = buildDownloadCandidates(asset);
+    if (candidates.length === 0) {
+      this.setState({
+        phase: 'error',
+        error: '下载地址不在允许的域名白名单内，已拒绝下载',
+        progress: undefined,
+      });
+      return;
+    }
+    const expectedSha = parseAssetSha256(asset.digest);
 
     const ext = platform === 'win32' ? '.exe' : '.dmg';
     const finalPath = path.join(
@@ -787,24 +818,96 @@ export class UpdateManager {
       downloadedPath: undefined,
     });
 
+    // 有官方 sha256 摘要时优先尝试国内加速镜像并校验完整性，失败/不匹配自动回退官方直连。
+    let lastError: unknown = null;
+    for (let i = 0; i < candidates.length; i += 1) {
+      const url = candidates[i];
+      if (i > 0) {
+        this.setState({
+          phase: 'downloading',
+          progress: { percent: 0, transferred: 0, total: asset.size ?? 0 },
+          error: undefined,
+        });
+      }
+      try {
+        const transferred = await this.downloadFromUrl(url, tempPath, asset.size ?? 0, expectedSha);
+        await fs.promises.rm(finalPath, { force: true });
+        await fs.promises.rename(tempPath, finalPath);
+        this.setState({
+          phase: 'downloaded',
+          downloadedPath: finalPath,
+          progress: {
+            percent: 100,
+            transferred,
+            total: totalForProgress(transferred, asset.size),
+          },
+          error: undefined,
+        });
+        return;
+      } catch (err) {
+        lastError = err;
+        try {
+          await fs.promises.rm(tempPath, { force: true });
+        } catch {
+          // 忽略清理失败。
+        }
+      }
+    }
+
+    try {
+      await fs.promises.rm(tempPath, { force: true });
+    } catch {
+      // 忽略清理失败。
+    }
+    const message = errorMessage(lastError);
+    this.setState({
+      phase: 'error',
+      error:
+        message.startsWith('下载') || message.startsWith('无法') || message.startsWith('安装包')
+          ? message
+          : `下载更新失败：${message}`,
+      progress: undefined,
+    });
+  }
+
+  private async downloadFromUrl(
+    url: string,
+    tempPath: string,
+    fallbackTotal: number,
+    expectedSha: string | null,
+  ): Promise<number> {
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = this.setTimeoutFn(() => {
+      timedOut = true;
+      controller.abort();
+    }, this.checkTimeoutMs);
+    let res: UpdateHttpResponse;
+    try {
+      res = await this.fetchFn(url, {
+        headers: { 'User-Agent': `SqlDiff/${this.deps.currentVersion}` },
+        signal: controller.signal,
+      });
+    } catch {
+      throw new Error(
+        timedOut
+          ? '无法连接下载服务器（超时），请检查网络后重试'
+          : '无法连接下载服务器，请检查网络后重试',
+      );
+    } finally {
+      this.clearTimeoutFn(timer);
+    }
+    if (!res.ok) throw new Error(`下载失败（HTTP ${res.status}）`);
+
+    const headerLength = Number(res.headers.get('content-length'));
+    const total =
+      Number.isFinite(headerLength) && headerLength > 0 ? headerLength : fallbackTotal;
     let handle: fs.promises.FileHandle | null = null;
     try {
-      await fs.promises.mkdir(this.deps.downloadsDir, { recursive: true });
-      let res: UpdateHttpResponse;
-      try {
-        res = await this.fetchFn(asset.browser_download_url, {
-          headers: { 'User-Agent': `SqlDiff/${this.deps.currentVersion}` },
-        });
-      } catch {
-        throw new Error('无法连接下载服务器，请检查网络后重试');
-      }
-      if (!res.ok) throw new Error(`下载失败（HTTP ${res.status}）`);
-
-      const headerLength = Number(res.headers.get('content-length'));
-      const total =
-        Number.isFinite(headerLength) && headerLength > 0 ? headerLength : (asset.size ?? 0);
       handle = await fs.promises.open(tempPath, 'w');
+      const hash = expectedSha ? createHash('sha256') : null;
       let transferred = 0;
+      let lastEmitAt = Number.NEGATIVE_INFINITY;
       const writeChunk = async (chunk: Uint8Array): Promise<void> => {
         if (!handle) throw new Error('下载写入句柄已关闭');
         // 循环写入直到整块写完（大文件单次 write 可能只写一部分）。
@@ -814,13 +917,19 @@ export class UpdateManager {
           if (bytesWritten <= 0) throw new Error('下载写入失败');
           offset += bytesWritten;
         }
+        hash?.update(chunk);
         transferred += chunk.byteLength;
-        const percent =
-          total > 0 ? Math.min(100, Math.floor((transferred / total) * 100)) : 0;
-        this.setState({
-          phase: 'downloading',
-          progress: { percent, transferred, total },
-        });
+        const now = this.nowFn();
+        // 进度事件节流（约 200ms 一次）：避免每块都跨进程推送/触发 UI 重渲染拖慢下载。
+        if (now - lastEmitAt >= 200) {
+          lastEmitAt = now;
+          const percent =
+            total > 0 ? Math.min(100, Math.floor((transferred / total) * 100)) : 0;
+          this.setState({
+            phase: 'downloading',
+            progress: { percent, transferred, total },
+          });
+        }
       };
 
       if (res.body && typeof res.body.getReader === 'function') {
@@ -839,18 +948,11 @@ export class UpdateManager {
 
       await handle.close();
       handle = null;
-      await fs.promises.rm(finalPath, { force: true });
-      await fs.promises.rename(tempPath, finalPath);
-      this.setState({
-        phase: 'downloaded',
-        downloadedPath: finalPath,
-        progress: {
-          percent: 100,
-          transferred,
-          total: total > 0 ? total : transferred,
-        },
-        error: undefined,
-      });
+      if (expectedSha && hash) {
+        const actual = hash.digest('hex');
+        if (actual !== expectedSha) throw new Error('安装包校验失败（SHA-256 不匹配）');
+      }
+      return transferred;
     } catch (err) {
       try {
         await handle?.close();
@@ -858,19 +960,7 @@ export class UpdateManager {
         // 忽略关闭失败。
       }
       handle = null;
-      try {
-        await fs.promises.rm(tempPath, { force: true });
-      } catch {
-        // 忽略清理失败。
-      }
-      const message = errorMessage(err);
-      this.setState({
-        phase: 'error',
-        error: message.startsWith('下载') || message.startsWith('无法')
-          ? message
-          : `下载更新失败：${message}`,
-        progress: undefined,
-      });
+      throw err;
     }
   }
 

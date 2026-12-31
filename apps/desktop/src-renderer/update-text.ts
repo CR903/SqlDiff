@@ -131,3 +131,23 @@ export function updateActionLabel(
   if (kind === 'open-release') return '打开发布页';
   return '';
 }
+
+/** 顶部栏「检查更新」按钮文案：检查中/发现新版本高亮/默认。 */
+export function updateButtonLabel(busy: boolean, hasUpdate: boolean): string {
+  if (busy) return '检查中';
+  if (hasUpdate) return '有更新';
+  return '检查更新';
+}
+
+/** 顶部栏「检查更新」按钮 title 提示（含新版本号）。 */
+export function updateButtonTitle(input: {
+  busy: boolean;
+  hasUpdate: boolean;
+  version?: string | null;
+}): string {
+  if (input.busy) return '正在检查更新…';
+  if (input.hasUpdate) {
+    return input.version ? `发现新版本 v${input.version}，点击查看` : '发现新版本，点击查看';
+  }
+  return '检查更新';
+}

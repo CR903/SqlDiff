@@ -3709,8 +3709,12 @@ export default function App() {
     setSettingsOpen(true);
   };
 
-  // 检查更新（手动）：checkUpdate 在有新版时打开更新弹窗、已最新/失败时 toast。
+  // 检查更新（手动）：已发现新版本/已下载时直接打开弹窗；否则立即打开弹窗显示检查中状态，再异步检查。
   const handleCheckUpdate = (): void => {
+    if (updateState?.phase === 'available' || updateState?.phase === 'downloaded') {
+      setUpdateDialogOpen(true);
+      return;
+    }
     void checkUpdate({ manual: true });
   };
 
@@ -3863,6 +3867,8 @@ export default function App() {
   const updateBusy = updateState?.phase === 'checking';
   const updateBadge =
     updateState?.phase === 'available' || updateState?.phase === 'downloaded';
+  const updateVersion =
+    updateState?.phase === 'available' ? updateState.info?.version ?? null : null;
 
   return (
     <div className="app">
@@ -3881,6 +3887,7 @@ export default function App() {
         onCheckUpdate={handleCheckUpdate}
         updateBusy={updateBusy}
         updateBadge={updateBadge}
+        updateVersion={updateVersion}
         themeMode={appearance.themeMode}
         resolvedTheme={resolvedTheme}
         onSetThemeMode={setThemeMode}
