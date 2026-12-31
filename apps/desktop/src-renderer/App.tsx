@@ -13,6 +13,7 @@ import {
   Folder,
   FolderCog,
   FolderOpen,
+  GripVertical,
   History,
   Layers,
   LibraryBig,
@@ -54,6 +55,7 @@ import { visibleNodes } from './node-filter';
 import {
   DEFAULT_NODE_GROUP,
   NODE_GROUP_PALETTE,
+  applyNodeGroupOrder,
   groupFilteredNodes,
   normalizeGroupColor,
   parseCollapsedGroupIds,
@@ -61,6 +63,8 @@ import {
   resolveNodeGroup,
   serializeCollapsedGroupIds,
   serializeGroupExportJSON,
+  type NodeDropPosition,
+  type NodeGroupOrder,
   type SaveNodeGroupInput,
   type SaveNodeGroupResult,
 } from '../src-core/node-groups';
@@ -258,21 +262,33 @@ function NodeCard({
   group,
   latency,
   testing,
+  dragging,
+  dropIndicator,
   onPick,
   onToggleStar,
   onEdit,
   onRemove,
   onTest,
+  onDragStartNode,
+  onDragEndNode,
+  onDragOverNode,
+  onDropNode,
 }: {
   node: NodeMeta;
   group: NodeGroup;
   latency?: number;
   testing?: boolean;
+  dragging?: boolean;
+  dropIndicator?: NodeDropPosition | null;
   onPick: (id: string) => void;
   onToggleStar: (id: string) => void;
   onEdit: (id: string) => void;
   onRemove: (id: string) => void;
   onTest: (id: string) => void;
+  onDragStartNode?: (id: string) => void;
+  onDragEndNode?: () => void;
+  onDragOverNode?: (e: React.DragEvent<HTMLDivElement>, nodeId: string) => void;
+  onDropNode?: (e: React.DragEvent<HTMLDivElement>, nodeId: string) => void;
 }) {
   const [hoverRect, setHoverRect] = useState<DOMRect | null>(null);
   const statusClass = latency == null ? 'unknown' : latency < 200 ? 'ok' : 'slow';
@@ -285,15 +301,24 @@ function NodeCard({
   return (
     <>
       <div
-        className="node-row"
+        className={
+          'node-row' +
+          (dragging ? ' dragging' : '') +
+          (dropIndicator ? ` drop-${dropIndicator}` : '')
+        }
         style={groupColorStyle(group.color)}
         draggable
         tabIndex={0}
         aria-label={`节点 ${node.alias}，分组 ${group.name}`}
         onDragStart={(e) => {
+          e.stopPropagation();
           e.dataTransfer.setData('text/plain', node.id);
-          e.dataTransfer.effectAllowed = 'copy';
+          e.dataTransfer.effectAllowed = 'copyMove';
+          onDragStartNode?.(node.id);
         }}
+        onDragEnd={() => onDragEndNode?.()}
+        onDragOver={(e) => onDragOverNode?.(e, node.id)}
+        onDrop={(e) => onDropNode?.(e, node.id)}
         onClick={() => onPick(node.id)}
         onMouseEnter={(e) => setHoverRect(e.currentTarget.getBoundingClientRect())}
         onMouseLeave={() => setHoverRect(null)}
@@ -321,6 +346,9 @@ function NodeCard({
               pathLength="100"
             />
           </svg>
+        </span>
+        <span className="node-row-grip" aria-hidden="true">
+          <GripVertical size={12} />
         </span>
         <span className="node-row-icon">
           <Database size={14} />
@@ -417,6 +445,7 @@ function HistoryRow({
 function NodeLibrary({
   nodes,
   groups,
+  nodeOrder,
   history,
   leftTab,
   keyword,
@@ -431,9 +460,11 @@ function NodeLibrary({
   onEditNode,
   onRemoveNode,
   onTestNode,
+  onMoveNode,
 }: {
   nodes: NodeMeta[];
   groups: NodeGroup[];
+  nodeOrder: NodeGroupOrder;
   history: HistoryEntry[];
   leftTab: LeftTab;
   keyword: string;
@@ -448,13 +479,25 @@ function NodeLibrary({
   onEditNode: (id: string) => void;
   onRemoveNode: (id: string) => void;
   onTestNode: (id: string) => void;
+  onMoveNode: (
+    nodeId: string,
+    targetGroupId: string,
+    targetNodeId?: string | null,
+    position?: NodeDropPosition,
+  ) => Promise<boolean>;
 }) {
   const kw = keyword.trim().toLowerCase();
   const histFiltered = kw
     ? history.filter((h) => `${h.aAlias}${h.bAlias}`.toLowerCase().includes(kw))
     : history;
-  const list = visibleNodes(nodes, leftTab, keyword);
+  const list = applyNodeGroupOrder(visibleNodes(nodes, leftTab, keyword), groups, nodeOrder);
   const grouped = groupFilteredNodes(list, groups);
+  const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<
+    | { kind: 'group'; groupId: string }
+    | { kind: 'node'; groupId: string; nodeId: string; position: NodeDropPosition }
+    | null
+  >(null);
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(() => {
     try {
       return new Set(parseCollapsedGroupIds(localStorage.getItem(COLLAPSED_GROUPS_KEY)));
@@ -473,6 +516,94 @@ function NodeLibrary({
         // 离线存储失败不阻塞折叠交互。
       }
       return next;
+    });
+  };
+  const expandGroup = (id: string): void => {
+    setCollapsedGroupIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      try {
+        localStorage.setItem(COLLAPSED_GROUPS_KEY, serializeCollapsedGroupIds(next));
+      } catch {
+        // 离线存储失败不阻塞。
+      }
+      return next;
+    });
+  };
+  const clearDragState = (): void => {
+    setDraggingNodeId(null);
+    setDropTarget(null);
+  };
+  const resolveDraggedId = (e: React.DragEvent): string | null => {
+    const raw = e.dataTransfer.getData('text/plain') || draggingNodeId;
+    return raw && nodes.some((n) => n.id === raw) ? raw : null;
+  };
+  const handleGroupDragOver = (e: React.DragEvent<HTMLDivElement>, groupId: string): void => {
+    if (!draggingNodeId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    setDropTarget((prev) =>
+      prev?.kind === 'group' && prev.groupId === groupId ? prev : { kind: 'group', groupId },
+    );
+  };
+  const handleGroupDrop = (e: React.DragEvent<HTMLDivElement>, groupId: string): void => {
+    const dragged = resolveDraggedId(e);
+    if (!dragged) {
+      clearDragState();
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    clearDragState();
+    void onMoveNode(dragged, groupId).then((ok) => {
+      if (ok) expandGroup(groupId);
+    });
+  };
+  const handleRowDragOver = (
+    e: React.DragEvent<HTMLDivElement>,
+    groupId: string,
+    nodeId: string,
+  ): void => {
+    if (!draggingNodeId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    if (draggingNodeId === nodeId) {
+      setDropTarget((prev) => (prev?.kind === 'node' ? null : prev));
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const position: NodeDropPosition =
+      e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    setDropTarget((prev) =>
+      prev?.kind === 'node' &&
+      prev.groupId === groupId &&
+      prev.nodeId === nodeId &&
+      prev.position === position
+        ? prev
+        : { kind: 'node', groupId, nodeId, position },
+    );
+  };
+  const handleRowDrop = (
+    e: React.DragEvent<HTMLDivElement>,
+    groupId: string,
+    nodeId: string,
+  ): void => {
+    const dragged = resolveDraggedId(e);
+    if (!dragged) {
+      clearDragState();
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    const position: NodeDropPosition =
+      dropTarget?.kind === 'node' && dropTarget.nodeId === nodeId ? dropTarget.position : 'after';
+    clearDragState();
+    if (dragged === nodeId) return;
+    void onMoveNode(dragged, groupId, nodeId, position).then((ok) => {
+      if (ok) expandGroup(groupId);
     });
   };
   return (
@@ -530,9 +661,23 @@ function NodeLibrary({
             ).length;
             return (
               <div
-                className={collapsed ? 'node-group-section collapsed' : 'node-group-section'}
+                className={
+                  'node-group-section' +
+                  (collapsed ? ' collapsed' : '') +
+                  (dropTarget?.kind === 'group' && dropTarget.groupId === section.group.id
+                    ? ' drop-group'
+                    : '')
+                }
                 key={section.group.id}
                 style={groupColorStyle(section.group.color)}
+                onDragOver={(e) => handleGroupDragOver(e, section.group.id)}
+                onDragLeave={(e) => {
+                  if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                  setDropTarget((prev) =>
+                    prev?.kind === 'group' && prev.groupId === section.group.id ? null : prev,
+                  );
+                }}
+                onDrop={(e) => handleGroupDrop(e, section.group.id)}
               >
                 <button
                   type="button"
@@ -562,11 +707,26 @@ function NodeLibrary({
                         group={section.group}
                         latency={latencies[n.id]}
                         testing={testingId === n.id}
+                        dragging={draggingNodeId === n.id}
+                        dropIndicator={
+                          dropTarget?.kind === 'node' &&
+                          dropTarget.groupId === section.group.id &&
+                          dropTarget.nodeId === n.id
+                            ? dropTarget.position
+                            : null
+                        }
                         onPick={onPick}
                         onToggleStar={onToggleStar}
                         onEdit={onEditNode}
                         onRemove={onRemoveNode}
                         onTest={onTestNode}
+                        onDragStartNode={(id) => {
+                          setDraggingNodeId(id);
+                          setDropTarget(null);
+                        }}
+                        onDragEndNode={clearDragState}
+                        onDragOverNode={(e, id) => handleRowDragOver(e, section.group.id, id)}
+                        onDropNode={(e, id) => handleRowDrop(e, section.group.id, id)}
                       />
                     ))}
                   </div>
@@ -3169,6 +3329,7 @@ function LegacyImportModal({ onClose, onImported }: { onClose: () => void; onImp
 export default function App() {
   const nodes = useDesktopStore((s) => s.nodes);
   const nodeGroups = useDesktopStore((s) => s.nodeGroups);
+  const nodeOrder = useDesktopStore((s) => s.nodeOrder);
   const history = useDesktopStore((s) => s.history);
   const leftTab = useDesktopStore((s) => s.leftTab);
   const nodeKeyword = useDesktopStore((s) => s.nodeKeyword);
@@ -3238,6 +3399,7 @@ export default function App() {
   const saveNodeGroup = useDesktopStore((s) => s.saveNodeGroup);
   const removeNodeGroup = useDesktopStore((s) => s.removeNodeGroup);
   const importNodeGroups = useDesktopStore((s) => s.importNodeGroups);
+  const moveNodeToGroup = useDesktopStore((s) => s.moveNodeToGroup);
   const setThemeMode = useDesktopStore((s) => s.setThemeMode);
   const setAccent = useDesktopStore((s) => s.setAccent);
   const setSystemPrefersDark = useDesktopStore((s) => s.setSystemPrefersDark);
@@ -3729,6 +3891,7 @@ export default function App() {
         <NodeLibrary
           nodes={nodes}
           groups={nodeGroups}
+          nodeOrder={nodeOrder}
           history={history}
           leftTab={leftTab}
           keyword={nodeKeyword}
@@ -3743,6 +3906,7 @@ export default function App() {
           onEditNode={(id) => setNodeModal({ editingId: id })}
           onRemoveNode={handleRemoveNode}
           onTestNode={handleTestNode}
+          onMoveNode={moveNodeToGroup}
         />
 
         <section className="pane-center">

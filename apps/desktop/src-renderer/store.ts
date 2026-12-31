@@ -19,15 +19,23 @@ import type { PreflightReport } from '../src-core/preflight-types';
 import { getSummary } from '../src-core/preflight';
 import { sanitizeIpcError } from '../src-core/ipc-error';
 import {
+  DEFAULT_NODE_GROUP,
   attachGroupsToExportDoc,
   extractGroupsFromExportDoc,
   isNodeInGroup,
   mergeImportedNodeGroups,
+  moveNodeInGroupOrder,
+  orderedNodeIdsForGroup,
   parseStoredNodeGroups,
+  parseStoredNodeOrder,
   reconcileNodeGroups,
   removeNodeGroup as removeNodeGroupFromConfig,
+  resolveNodeGroup,
   serializeStoredNodeGroups,
+  serializeStoredNodeOrder,
   upsertNodeGroup,
+  type NodeDropPosition,
+  type NodeGroupOrder,
   type SaveNodeGroupInput,
   type SaveNodeGroupResult,
 } from '../src-core/node-groups';
@@ -98,6 +106,7 @@ const LAST_COMBO_KEY = 'sqldiff.lastCombo';
 const SCENARIOS_KEY = 'sqldiff.scenarios.v1';
 const SELECTED_SCENARIOS_KEY = 'sqldiff.selectedScenarios.v1';
 const NODE_GROUPS_KEY = 'sqldiff.nodeGroups.v1';
+const NODE_ORDER_KEY = 'sqldiff.nodeOrder.v1';
 
 function meta(
   id: string,
@@ -222,6 +231,22 @@ function writeStoredNodeGroups(groups: NodeGroup[]): void {
   }
 }
 
+function readStoredNodeOrder(): NodeGroupOrder {
+  try {
+    return parseStoredNodeOrder(localStorage.getItem(NODE_ORDER_KEY));
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredNodeOrder(order: NodeGroupOrder): void {
+  try {
+    localStorage.setItem(NODE_ORDER_KEY, serializeStoredNodeOrder(order));
+  } catch {
+    // 离线存储失败不阻塞。
+  }
+}
+
 // 自动同步调度（renderer）：防抖 2s、最小间隔 10s、失败退避 30s、单飞 + pending 补跑。
 const SYNC_DEBOUNCE_MS = 2000;
 const SYNC_MIN_INTERVAL_MS = 10_000;
@@ -234,6 +259,7 @@ let syncInFlight = false;
 const initialScenarios = readStoredScenarios();
 const initialSelectedScenarioIds = readStoredSelectedIds(initialScenarios);
 const initialNodeGroups = readStoredNodeGroups(seedNodes);
+const initialNodeOrder = readStoredNodeOrder();
 const initialAppearance = loadAppearance();
 const initialSystemPrefersDark = readSystemPrefersDark();
 // 首次启动（含预览模式）即持久化归一化分组，确保分组 id 跨刷新稳定（折叠状态按 id 记忆）。
@@ -264,6 +290,8 @@ interface DesktopState {
   nodes: NodeMeta[];
   /** 节点分组定义（renderer localStorage 持久化；含颜色，无秘密） */
   nodeGroups: NodeGroup[];
+  /** 组内节点顺序（renderer localStorage 持久化；按分组 id 存节点 id 列表，无秘密） */
+  nodeOrder: NodeGroupOrder;
   nodesLoading: boolean;
   /** 对比历史（新→旧，最多 20 条） */
   history: HistoryEntry[];
@@ -391,6 +419,13 @@ interface DesktopState {
   removeNodeGroup: (id: string) => Promise<boolean>;
   /** 合并导入分组（同名更新颜色、新分组追加），返回合并后的分组列表。 */
   importNodeGroups: (groups: NodeGroup[]) => NodeGroup[];
+  /** 拖拽移动节点到分组 / 组内排序；跨组同步 nodes.update，失败回滚并提示。 */
+  moveNodeToGroup: (
+    nodeId: string,
+    targetGroupId: string,
+    targetNodeId?: string | null,
+    position?: NodeDropPosition,
+  ) => Promise<boolean>;
   /** 切换主题模式（写 localStorage + 立即应用到 DOM）。 */
   setThemeMode: (mode: ThemeMode) => void;
   /** 设置强调色（归一化，非法值回退默认蓝；写 localStorage + 立即应用 DOM）。 */
@@ -522,6 +557,7 @@ async function runScheduledSync(): Promise<void> {
 export const useDesktopStore = create<DesktopState>()((set, get) => ({
   nodes: seedNodes,
   nodeGroups: initialNodeGroups,
+  nodeOrder: initialNodeOrder,
   nodesLoading: false,
   history: [],
   leftTab: 'all',
@@ -841,11 +877,20 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     const api = getIpc();
     if (!api) throw new Error('当前为预览模式（无主进程），请在 Electron 中运行以管理节点');
     await api.nodes.remove(id);
-    set((s) => ({
-      nodes: s.nodes.filter((n) => n.id !== id),
-      slotA: s.slotA === id ? null : s.slotA,
-      slotB: s.slotB === id ? null : s.slotB,
-    }));
+    set((s) => {
+      const nodeOrder: NodeGroupOrder = {};
+      for (const [groupId, ids] of Object.entries(s.nodeOrder)) {
+        const kept = ids.filter((x) => x !== id);
+        if (kept.length > 0) nodeOrder[groupId] = kept;
+      }
+      writeStoredNodeOrder(nodeOrder);
+      return {
+        nodes: s.nodes.filter((n) => n.id !== id),
+        nodeOrder,
+        slotA: s.slotA === id ? null : s.slotA,
+        slotB: s.slotB === id ? null : s.slotB,
+      };
+    });
     scheduleAutoSync();
   },
 
@@ -963,8 +1008,11 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       void _group;
       return rest;
     });
+    const nodeOrder: NodeGroupOrder = { ...state.nodeOrder };
+    delete nodeOrder[result.removed.id];
+    writeStoredNodeOrder(nodeOrder);
     writeStoredNodeGroups(result.groups);
-    set({ nodes: nextNodes, nodeGroups: result.groups });
+    set({ nodes: nextNodes, nodeGroups: result.groups, nodeOrder });
     scheduleAutoSync();
     return true;
   },
@@ -979,6 +1027,79 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     set({ nodeGroups: merged });
     scheduleAutoSync();
     return merged;
+  },
+
+  moveNodeToGroup: async (nodeId, targetGroupId, targetNodeId, position = 'after') => {
+    const state = get();
+    const node = state.nodes.find((n) => n.id === nodeId);
+    const targetGroup = state.nodeGroups.find((g) => g.id === targetGroupId);
+    if (!node || !targetGroup) return false;
+    if (targetNodeId === nodeId) return true;
+    const sourceGroup = resolveNodeGroup(node.group, state.nodeGroups);
+    const targetNode = targetNodeId ? state.nodes.find((n) => n.id === targetNodeId) : null;
+    if (targetNodeId && !targetNode) return false;
+    if (targetNode && resolveNodeGroup(targetNode.group, state.nodeGroups).id !== targetGroupId) {
+      return false;
+    }
+
+    const sourceIds = orderedNodeIdsForGroup(state.nodes, state.nodeGroups, state.nodeOrder, sourceGroup.id);
+    const targetIds =
+      sourceGroup.id === targetGroupId
+        ? sourceIds
+        : orderedNodeIdsForGroup(state.nodes, state.nodeGroups, state.nodeOrder, targetGroupId);
+    const baseOrder: NodeGroupOrder = {
+      ...state.nodeOrder,
+      [sourceGroup.id]: sourceIds,
+      [targetGroupId]: targetIds,
+    };
+    const nextOrder = moveNodeInGroupOrder(
+      baseOrder,
+      sourceGroup.id,
+      targetGroupId,
+      nodeId,
+      targetNode ? targetNode.id : null,
+      position,
+    );
+    const groupChanged = sourceGroup.id !== targetGroupId;
+    const nextGroupName = targetGroup.id === DEFAULT_NODE_GROUP.id ? undefined : targetGroup.name;
+    const orderChanged = JSON.stringify(nextOrder) !== JSON.stringify(state.nodeOrder);
+    if (!groupChanged && !orderChanged) return true;
+
+    const nextNodes = groupChanged
+      ? state.nodes.map((n) => {
+          if (n.id !== nodeId) return n;
+          if (nextGroupName === undefined) {
+            const { group: _group, ...rest } = n;
+            void _group;
+            return rest;
+          }
+          return { ...n, group: nextGroupName };
+        })
+      : state.nodes;
+    writeStoredNodeOrder(nextOrder);
+    set({
+      nodeOrder: nextOrder,
+      ...(groupChanged ? { nodes: nextNodes } : {}),
+    });
+    if (!groupChanged) return true;
+    const api = getIpc();
+    if (!api) {
+      scheduleAutoSync();
+      return true;
+    }
+    try {
+      await api.nodes.update({ id: nodeId, patch: { group: nextGroupName ?? '' } });
+      scheduleAutoSync();
+      return true;
+    } catch (e) {
+      writeStoredNodeOrder(state.nodeOrder);
+      set({
+        nodeOrder: state.nodeOrder,
+        nodes: state.nodes,
+        toast: `移动节点分组失败：${sanitizeIpcError(e)}`,
+      });
+      return false;
+    }
   },
 
   setThemeMode: (mode) => {

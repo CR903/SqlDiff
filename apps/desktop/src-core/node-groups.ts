@@ -176,6 +176,133 @@ export function serializeCollapsedGroupIds(ids: Iterable<string>): string {
   });
 }
 
+export const NODE_ORDER_STORAGE_VERSION = 1;
+export type NodeGroupOrder = Record<string, string[]>;
+export type NodeDropPosition = 'before' | 'after';
+
+/** 解析 localStorage 中的组内节点顺序（按分组 id 存节点 id 数组）；损坏/非法值回退空。 */
+export function parseStoredNodeOrder(raw: string | null | undefined): NodeGroupOrder {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as { version?: unknown; order?: unknown };
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      parsed.version !== NODE_ORDER_STORAGE_VERSION ||
+      !parsed.order ||
+      typeof parsed.order !== 'object' ||
+      Array.isArray(parsed.order)
+    ) {
+      return {};
+    }
+    const out: NodeGroupOrder = {};
+    for (const [groupId, ids] of Object.entries(parsed.order as Record<string, unknown>)) {
+      if (!groupId || !Array.isArray(ids)) continue;
+      const clean = [
+        ...new Set(ids.filter((id): id is string => typeof id === 'string' && id.length > 0)),
+      ];
+      if (clean.length > 0) out[groupId] = clean;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function serializeStoredNodeOrder(order: NodeGroupOrder): string {
+  const clean: NodeGroupOrder = {};
+  for (const [groupId, ids] of Object.entries(order ?? {})) {
+    if (!groupId || !Array.isArray(ids)) continue;
+    const cleanIds = [
+      ...new Set(ids.filter((id) => typeof id === 'string' && id.length > 0)),
+    ];
+    if (cleanIds.length > 0) clean[groupId] = cleanIds;
+  }
+  return JSON.stringify({ version: NODE_ORDER_STORAGE_VERSION, order: clean });
+}
+
+/**
+ * 按组内排序映射排列节点：命中的节点按 order 中的位置升序，
+ * 未命中的节点（新节点 / 旧数据）保持原相对顺序并落到组尾。
+ */
+export function applyNodeGroupOrder(
+  nodes: NodeMeta[],
+  groups: NodeGroup[],
+  order: NodeGroupOrder,
+): NodeMeta[] {
+  const positions = new Map<string, number>();
+  for (const [groupId, ids] of Object.entries(order)) {
+    ids.forEach((id, index) => positions.set(`${groupId}:${id}`, index));
+  }
+  return nodes
+    .map((node, originalIndex) => ({
+      node,
+      originalIndex,
+      groupId: resolveNodeGroup(node.group, groups).id,
+    }))
+    .sort((a, b) => {
+      const pa = positions.get(`${a.groupId}:${a.node.id}`) ?? Number.MAX_SAFE_INTEGER;
+      const pb = positions.get(`${b.groupId}:${b.node.id}`) ?? Number.MAX_SAFE_INTEGER;
+      if (pa !== pb) return pa - pb;
+      return a.originalIndex - b.originalIndex;
+    })
+    .map((entry) => entry.node);
+}
+
+/** 某分组当前完整的有序节点 id（含 order 缺省时的原始顺序兜底）。 */
+export function orderedNodeIdsForGroup(
+  nodes: NodeMeta[],
+  groups: NodeGroup[],
+  order: NodeGroupOrder,
+  groupId: string,
+): string[] {
+  return applyNodeGroupOrder(nodes, groups, order)
+    .filter((node) => resolveNodeGroup(node.group, groups).id === groupId)
+    .map((node) => node.id);
+}
+
+/**
+ * 将节点从 fromGroup 移到 toGroup，并在 toGroup 中按 targetNodeId/position 插入：
+ * - 无 targetNodeId：追加到目标分组末尾（同组时即移到末尾）；
+ * - 有 targetNodeId：插到目标节点前/后（目标不存在时回落末尾）。
+ */
+export function moveNodeInGroupOrder(
+  order: NodeGroupOrder,
+  fromGroupId: string,
+  toGroupId: string,
+  nodeId: string,
+  targetNodeId?: string | null,
+  position: NodeDropPosition = 'after',
+): NodeGroupOrder {
+  const next: NodeGroupOrder = {};
+  for (const [groupId, ids] of Object.entries(order)) next[groupId] = [...ids];
+
+  if (fromGroupId && next[fromGroupId]) {
+    next[fromGroupId] = next[fromGroupId].filter((id) => id !== nodeId);
+  }
+  const targetList = (next[toGroupId] ?? []).filter((id) => id !== nodeId);
+  if (!targetNodeId || targetNodeId === nodeId) {
+    next[toGroupId] = [...targetList, nodeId];
+  } else {
+    const idx = targetList.indexOf(targetNodeId);
+    if (idx === -1) {
+      next[toGroupId] = [...targetList, nodeId];
+    } else {
+      const insertAt = position === 'before' ? idx : idx + 1;
+      next[toGroupId] = [
+        ...targetList.slice(0, insertAt),
+        nodeId,
+        ...targetList.slice(insertAt),
+      ];
+    }
+  }
+  if (fromGroupId && fromGroupId !== toGroupId) {
+    const source = next[fromGroupId];
+    if (source && source.length === 0) delete next[fromGroupId];
+  }
+  return next;
+}
+
 export function resolveNodeGroup(
   groupName: string | null | undefined,
   groups: NodeGroup[],

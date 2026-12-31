@@ -1,21 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_NODE_GROUP,
+  applyNodeGroupOrder,
   attachGroupsToExportDoc,
   extractGroupsFromExportDoc,
   groupFilteredNodes,
   mergeImportedNodeGroups,
+  moveNodeInGroupOrder,
   normalizeGroupColor,
+  orderedNodeIdsForGroup,
   parseCollapsedGroupIds,
   parseGroupExportJSON,
   parseImportedGroups,
   parseStoredNodeGroups,
+  parseStoredNodeOrder,
   reconcileNodeGroups,
   removeNodeGroup,
   resolveNodeGroup,
   serializeCollapsedGroupIds,
   serializeGroupExportJSON,
   serializeStoredNodeGroups,
+  serializeStoredNodeOrder,
   upsertNodeGroup,
 } from '../../src-core/node-groups';
 import type { ExportJSON, NodeGroup, NodeMeta } from '../../src-core/types';
@@ -202,5 +207,61 @@ describe('分组导入导出与节点导出兼容', () => {
   it('parseImportedGroups 要求合法数组', () => {
     expect(parseImportedGroups([{ name: '生产', color: '#ef4444' }])[1].id).toBeTruthy();
     expect(() => parseImportedGroups('x')).toThrow(/groups 必须为数组/);
+  });
+});
+
+
+describe('节点组内排序与拖拽移动顺序', () => {
+  const groups: NodeGroup[] = [
+    DEFAULT_NODE_GROUP,
+    { id: 'g-prod', name: '生产', color: '#ef4444' },
+    { id: 'g-stage', name: '预发', color: '#f59e0b' },
+  ];
+
+  it('顺序持久化解析/序列化：去重、非法值忽略、损坏回退空', () => {
+    const raw = serializeStoredNodeOrder({
+      'g-prod': ['n2', 'n1', 'n2', ''],
+      'g-stage': ['n3'],
+    });
+    expect(parseStoredNodeOrder(raw)).toEqual({ 'g-prod': ['n2', 'n1'], 'g-stage': ['n3'] });
+    expect(parseStoredNodeOrder('{bad')).toEqual({});
+    expect(parseStoredNodeOrder(JSON.stringify({ version: 2, order: { g: ['x'] } }))).toEqual({});
+  });
+
+  it('applyNodeGroupOrder 按分组顺序排序，未命中节点保持原顺序落到组尾', () => {
+    const nodes = [meta('n1', '生产'), meta('n2', '生产'), meta('n3', '预发'), meta('n4', '生产')];
+    const ordered = applyNodeGroupOrder(nodes, groups, { 'g-prod': ['n2', 'n1'] });
+    expect(ordered.map((n) => n.id)).toEqual(['n2', 'n1', 'n3', 'n4']);
+    expect(orderedNodeIdsForGroup(nodes, groups, { 'g-prod': ['n2', 'n1'] }, 'g-prod')).toEqual([
+      'n2',
+      'n1',
+      'n4',
+    ]);
+  });
+
+  it('组内移动：before/after 精确插入，无目标时追加末尾', () => {
+    const base = { 'g-prod': ['n1', 'n2', 'n3'] };
+    expect(
+      moveNodeInGroupOrder(base, 'g-prod', 'g-prod', 'n1', 'n3', 'before')['g-prod'],
+    ).toEqual(['n2', 'n1', 'n3']);
+    expect(
+      moveNodeInGroupOrder(base, 'g-prod', 'g-prod', 'n1', 'n3', 'after')['g-prod'],
+    ).toEqual(['n2', 'n3', 'n1']);
+    expect(moveNodeInGroupOrder(base, 'g-prod', 'g-prod', 'n1')['g-prod']).toEqual([
+      'n2',
+      'n3',
+      'n1',
+    ]);
+  });
+
+  it('跨组移动：从源组移除并插入目标组，源组清空时删除 key', () => {
+    const base = { 'g-prod': ['n1'], 'g-stage': ['n3', 'n5'] };
+    const moved = moveNodeInGroupOrder(base, 'g-prod', 'g-stage', 'n1', 'n3', 'before');
+    expect(moved).toEqual({ 'g-stage': ['n1', 'n3', 'n5'] });
+    const appended = moveNodeInGroupOrder(base, 'g-prod', 'g-stage', 'n1');
+    expect(appended['g-stage']).toEqual(['n3', 'n5', 'n1']);
+    expect(appended['g-prod']).toBeUndefined();
+    // 原对象不可变
+    expect(base).toEqual({ 'g-prod': ['n1'], 'g-stage': ['n3', 'n5'] });
   });
 });

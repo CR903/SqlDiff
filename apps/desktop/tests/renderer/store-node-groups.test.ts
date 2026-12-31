@@ -47,6 +47,7 @@ function resetStore(groups?: NodeGroup[], nodes?: NodeMeta[]): void {
   useDesktopStore.setState({
     nodes: nodes ?? [meta('n1', '生产'), meta('n2'), meta('n3', '预发')],
     nodeGroups,
+    nodeOrder: {},
     slotA: null,
     slotB: null,
     toast: null,
@@ -118,6 +119,16 @@ describe('节点分组 store：本地 CRUD 与持久化', () => {
     expect(state.nodes.find((n) => n.id === 'n1')?.group).toBeUndefined();
     expect(storage.getItem('sqldiff.nodeGroups.v1')).toContain('预发');
     expect(storage.getItem('sqldiff.nodeGroups.v1')).not.toContain('生产');
+  });
+
+  it('moveNodeToGroup 组内排序：写入 nodeOrder localStorage，不触发 IPC', async () => {
+    resetStore(undefined, [meta('n1', '生产'), meta('n2', '生产'), meta('n3')]);
+    const ok = await useDesktopStore.getState().moveNodeToGroup('n1', 'g-prod', 'n2', 'after');
+    expect(ok).toBe(true);
+    const state = useDesktopStore.getState();
+    expect(state.nodeOrder['g-prod']).toEqual(['n2', 'n1']);
+    expect(storage.getItem('sqldiff.nodeOrder.v1')).toContain('"n2","n1"');
+    expect(state.nodes.find((n) => n.id === 'n1')?.group).toBe('生产');
   });
 
   it('importNodeGroups 同名更新颜色、新名称追加，并补建节点引用的缺失分组', () => {
@@ -228,6 +239,41 @@ describe('节点分组 store：IPC 重命名 / 删除与导入导出', () => {
     const state = useDesktopStore.getState();
     expect(state.nodeGroups.find((g) => g.name === '生产')?.color).toBe('#22c55e');
     expect(state.nodeGroups.some((g) => g.name === '新环境')).toBe(true);
+  });
+
+  it('moveNodeToGroup 跨组拖拽：更新节点 group、同步 IPC、迁移顺序并支持插入到目标节点前', async () => {
+    const { update } = stubApi();
+    const ok = await useDesktopStore.getState().moveNodeToGroup('n1', 'g-stage', 'n3', 'before');
+    expect(ok).toBe(true);
+    expect(update).toHaveBeenCalledWith({ id: 'n1', patch: { group: '预发' } });
+    const state = useDesktopStore.getState();
+    expect(state.nodes.find((n) => n.id === 'n1')?.group).toBe('预发');
+    expect(state.nodeOrder['g-stage']).toEqual(['n1', 'n3']);
+    expect(state.nodeOrder['g-prod']).toBeUndefined();
+    expect(storage.getItem('sqldiff.nodeOrder.v1')).toContain('"g-stage"');
+  });
+
+  it('moveNodeToGroup 拖到默认分组：清空节点 group，IPC patch 空串', async () => {
+    const { update } = stubApi();
+    const ok = await useDesktopStore.getState().moveNodeToGroup('n1', 'default');
+    expect(ok).toBe(true);
+    expect(update).toHaveBeenCalledWith({ id: 'n1', patch: { group: '' } });
+    const state = useDesktopStore.getState();
+    expect(state.nodes.find((n) => n.id === 'n1')?.group).toBeUndefined();
+    expect(state.nodeOrder['default']).toEqual(['n2', 'n1']);
+  });
+
+  it('moveNodeToGroup IPC 失败：回滚节点与顺序并 toast 错误', async () => {
+    const { update } = stubApi();
+    update.mockRejectedValueOnce(new Error('nodes: denied'));
+    const beforeNodes = useDesktopStore.getState().nodes;
+    const beforeOrder = useDesktopStore.getState().nodeOrder;
+    const ok = await useDesktopStore.getState().moveNodeToGroup('n1', 'g-stage');
+    expect(ok).toBe(false);
+    const state = useDesktopStore.getState();
+    expect(state.nodes).toEqual(beforeNodes);
+    expect(state.nodeOrder).toEqual(beforeOrder);
+    expect(state.toast).toContain('移动节点分组失败');
   });
 
   it('旧版无 groups 的节点 JSON 导入成功并由刷新节点补建分组', async () => {
