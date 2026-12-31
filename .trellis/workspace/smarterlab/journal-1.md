@@ -719,3 +719,25 @@ sql-linkage：`deriveSuggestedEdits`/`applySuggestedEdit` 纯函数 + executive"
 ### Status
 
 [OK] **Completed**
+
+
+## Session 29: 节点库分组颜色与图标重构 + 任务卡全屏
+<!-- trellis-session: v=2 fp=e45f6bf3a71216d4 -->
+
+**Date**: 2026-12-31
+**Task**: 节点库分组颜色与图标重构 + 任务卡全屏
+**Branch**: `main`
+
+### Summary
+
+节点库支持自定义分组与颜色、折叠记忆、图片式布局、hover 分组色渐进描边与连接信息 Popover；引入 lucide-react 图标体系；任务卡支持全屏查看；975 项测试通过并完成无头 Chrome smoke。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `55d2017` | feat(ui): 节点库分组颜色与图标重构，任务卡支持全屏查看 |
+
+### Status
+
+[OK] **Completed**
