@@ -325,7 +325,7 @@ function NodeLibrary({
             <HistoryRow key={h.id} entry={h} onRestore={onRestoreHistory} />
           ))}
           {histFiltered.length === 0 && (
-            <div className="empty">{nodesLoading ? '加载中…' : '暂无对比历史 — 对比一次后此处记录时间 + A/B + 差异数'}</div>
+            <div className="empty">{nodesLoading ? '加载中…' : '暂无对比历史'}</div>
           )}
         </div>
       ) : (
@@ -345,16 +345,11 @@ function NodeLibrary({
           ))}
           {list.length === 0 && (
             <div className="empty">
-              {leftTab === 'mine'
-                ? '暂无收藏 — 点击卡片上的 ☆ 收藏到我的'
-                : leftTab === 'fav'
-                  ? '暂无常用节点 — 多对比几次或点右上角 ＋ 新增'
-                  : '暂无节点 — 点右上角 ＋ 新增'}
+              {leftTab === 'mine' ? '暂无收藏' : leftTab === 'fav' ? '暂无常用节点' : '暂无节点'}
             </div>
           )}
         </div>
       )}
-      <p className="hint">💡 拖拽卡片到中央 A / B 槽（或点击自动放入）</p>
     </aside>
   );
 }
@@ -468,8 +463,10 @@ function CompareSlots({
   const selectedScenarios = scenarios.filter((s) => selectedScenarioIds.includes(s.id));
   const hasRunnableRules = selectedScenarios.some((s) => s.rules.length > 0);
   const canRun = !comparing && !!slotA && !!slotB && hasRunnableRules;
-  const aliasA = nodes.find((n) => n.id === slotA)?.alias ?? '未选 A';
-  const aliasB = nodes.find((n) => n.id === slotB)?.alias ?? '未选 B';
+  const nodeA = nodes.find((n) => n.id === slotA) ?? null;
+  const nodeB = nodes.find((n) => n.id === slotB) ?? null;
+  const aliasA = nodeA?.alias ?? '未选 A';
+  const aliasB = nodeB?.alias ?? '未选 B';
   return (
     <div className={collapsed ? 'card compare-card collapsed' : 'card compare-card'}>
       <div className="compare-body">
@@ -490,7 +487,7 @@ function CompareSlots({
             <div className="scenario-pick-head">
               <span className="scenario-pick-title">对比场景</span>
               <span className="hint">
-                已选 {selectedScenarioIds.length} / {scenarios.length} · 场景自动决定对比范围
+                已选 {selectedScenarioIds.length} / {scenarios.length}
               </span>
               <button className="link-btn" onClick={onManageScenarios} title="新增 / 编辑 / 复制 / 删除场景规则">
                 管理场景
@@ -516,9 +513,7 @@ function CompareSlots({
                   </label>
                 );
               })}
-              {scenarios.length === 0 && (
-                <span className="hint">暂无场景，请点「管理场景」新增或恢复默认场景</span>
-              )}
+              {scenarios.length === 0 && <span className="hint">暂无场景</span>}
             </div>
           </div>
           <div className="scope-row">
@@ -544,19 +539,37 @@ function CompareSlots({
               <span className="progress-text">{progress || '对比中…'}</span>
             </div>
           )}
-          <div className="compare-meta">
-            {lastComboText
-              ? `已记忆上次组合：${lastComboText}`
-              : selectedScenarios.length === 0
-                ? '请先勾选至少一个场景，再点击对比（⌘/Ctrl + Enter）'
-                : '拖入 A / B 后点击对比（⌘/Ctrl + Enter）'}
-          </div>
+          {lastComboText && <div className="compare-meta">上次：{lastComboText}</div>}
         </div>
       </div>
       {collapsed && (
         <div className="compare-collapsed-summary" aria-live="polite">
-          <span className="mono">{aliasA} → {aliasB}</span>
-          <span className="hint">· 已选 {selectedScenarioIds.length}/{scenarios.length} 场景 · 对比配置已收起</span>
+          <div className="compare-collapsed-item">
+            <span className="compare-collapsed-label">A</span>
+            <span className="mono">{aliasA}</span>
+            {nodeA && <span className="hint">{nodeA.host} · {nodeA.database}</span>}
+          </div>
+          <div className="compare-collapsed-item">
+            <span className="compare-collapsed-label">B</span>
+            <span className="mono">{aliasB}</span>
+            {nodeB && <span className="hint">{nodeB.host} · {nodeB.database}</span>}
+          </div>
+          <div className="compare-collapsed-item">
+            <span className="compare-collapsed-label">场景 {selectedScenarioIds.length}/{scenarios.length}</span>
+            <span>{selectedScenarios.length > 0 ? selectedScenarios.map((s) => `${s.name}（${s.rules.length}）`).join('、') : '无'}</span>
+          </div>
+          {tableFilter && (
+            <div className="compare-collapsed-item">
+              <span className="compare-collapsed-label">表过滤</span>
+              <span className="mono">{tableFilter}</span>
+            </div>
+          )}
+          {lastComboText && (
+            <div className="compare-collapsed-item compare-collapsed-last">
+              <span className="compare-collapsed-label">上次</span>
+              <span>{lastComboText}</span>
+            </div>
+          )}
         </div>
       )}
       <button
@@ -834,9 +847,6 @@ function ScenarioModal({
           </div>
         </div>
         <div className="modal-actions">
-          <span className="form-hint">
-            场景配置仅保存在本机浏览器存储（清空本地数据会恢复默认）；不含任何连接秘密。
-          </span>
           <span className="modal-actions-right">
             {draft && (
               <>
@@ -967,10 +977,10 @@ function TaskCard({
       </div>
       <div className="sql-mode">
         {items.length === 0
-          ? '无命中差异'
+          ? '无命中'
           : capped
-            ? `· 前 ${TASK_SQL_PREVIEW_CAP} 条预览（共 ${items.length} 条，复制 / 导出仍含全部）`
-            : `· 共 ${items.length} 条 SQL`}
+            ? `前 ${TASK_SQL_PREVIEW_CAP} / 共 ${items.length} 条`
+            : `共 ${items.length} 条`}
       </div>
       {items.length > 0 ? (
         <pre
@@ -978,7 +988,7 @@ function TaskCard({
           dangerouslySetInnerHTML={{ __html: highlighted }}
         />
       ) : (
-        <pre className="sql-view task-sql-view">无命中差异</pre>
+        <pre className="sql-view task-sql-view">无命中</pre>
       )}
       <div className="task-card-actions">
         <button
@@ -1106,9 +1116,7 @@ function ScenarioTaskBoard({
           </div>
         )}
         <div className="card">
-          <div className="empty">
-            当前没有可展示的任务卡 — 勾选已参与上次对比的场景，或重新点击「对比 ⚡」按新场景生成脚本 🍃
-          </div>
+          <div className="empty">暂无任务卡</div>
         </div>
       </div>
     );
@@ -1123,7 +1131,7 @@ function ScenarioTaskBoard({
       )}
       {!hasAnyCard && (
         <div className="card">
-          <div className="empty">所选场景暂无规则 — 点「管理场景」添加规则后再对比 🍃</div>
+          <div className="empty">所选场景暂无规则</div>
         </div>
       )}
       <div className="task-board-track" role="region" aria-label="场景任务卡">
@@ -1172,7 +1180,7 @@ function ScenarioTaskBoard({
               })}
               {group.cards.length === 0 && (
                 <div className="card task-card-empty">
-                  <div className="empty">该场景暂无规则 — 点「管理场景」添加规则</div>
+                  <div className="empty">该场景暂无规则</div>
                 </div>
               )}
             </div>
@@ -1225,7 +1233,6 @@ function ReviewPreviewModal({
         </div>
         <pre className="sql-view review-preview">{markdown}</pre>
         <div className="modal-actions">
-          <span className="form-hint">导出物无秘密，数据行值已脱敏（JSON + Markdown 一次写盘）。</span>
           <span className="modal-actions-right">
             <button className="btn btn-primary" onClick={onExport}>
               导出 JSON + Markdown
@@ -1271,7 +1278,7 @@ function RiskModal({
           </button>
         </div>
         {card.items.length === 0 ? (
-          <div className="empty">该任务卡无命中差异，暂无风险说明。</div>
+          <div className="empty">无命中</div>
         ) : (
           <div className="risk-modal-list">
             {card.items.map((it) => (
@@ -1282,25 +1289,17 @@ function RiskModal({
                   <span className={riskClass(it.risk)}>{riskLabel(it.risk)}风险</span>
                 </div>
                 <div className="risk-modal-section">
-                  <span className="risk-title">🛡 风险说明</span>
+                  <span className="risk-title">风险说明</span>
                   <span className="risk-text">{it.explain ?? '—'}</span>
                 </div>
                 <div className="risk-modal-section">
-                  <span className="risk-title">↩ 回滚建议</span>
+                  <span className="risk-title">回滚建议</span>
                   <span className="risk-text">{it.rollback ?? '—'}</span>
                 </div>
               </div>
             ))}
           </div>
         )}
-        <div className="modal-actions">
-          <span className="form-hint">风险说明与回滚建议仅针对本任务卡命中的 SQL；不会执行任何语句。</span>
-          <span className="modal-actions-right">
-            <button className="btn btn-primary" onClick={onClose}>
-              关闭
-            </button>
-          </span>
-        </div>
       </div>
     </div>
   );
@@ -1333,8 +1332,7 @@ function PreflightSuggestions({
   return (
     <div className="preflight-suggestions" role="region" aria-label="可应用的加速建议">
       <div className="preflight-suggestions-head">
-        <strong>可应用的加速建议（{edits.length}）</strong>
-        <span className="hint">预览 diff → 确认后作用到待导出 DDL（默认不改，可撤销）</span>
+        <strong>加速建议（{edits.length}）</strong>
       </div>
       {edits.map((edit) => {
         const diffItemId = diffItemIdOfSuggestion(edit.issueId);
@@ -1373,7 +1371,6 @@ function PreflightSuggestions({
           </div>
         );
       })}
-      <p className="hint">💡 仅 LARGE_TABLE_INSTANT_ADD 规则覆盖项会列出；建议文案含版本前提（≥8.0.12 且无特殊 DEFAULT 子句）。</p>
     </div>
   );
 }
@@ -1530,9 +1527,7 @@ function DataSection({
           {listsLoading ? '载入中…' : '载入表清单（同名自动配对）'}
         </button>
       </div>
-      {pairs.length === 0 && (
-        <div className="empty">未配置映射时按 A/B 同名交集跑；也可先载入清单再手动改 B 表下拉 / 增删行。</div>
-      )}
+      {pairs.length === 0 && <div className="empty">暂无映射</div>}
       <DataOptionsInputs
         batchRows={batchRows}
         threshold={threshold}
@@ -1620,7 +1615,6 @@ function DataSection({
           </button>
         </div>
       )}
-      <p className="hint">💡 只读生成 INSERT/DELETE/UPDATE，不执行；无主键且无可用 UNIQUE 的表跳过行级 diff，只给行数差异；全列 NOT NULL 的 UNIQUE 键可等价做行身份。</p>
     </div>
   );
 }
@@ -2067,7 +2061,7 @@ function NodeModal({
             </button>
           </span>
         </div>
-        <p className="form-hint">密码 / 密钥只进系统钥匙串（safeStorage 加密），nodes.json 仅存元数据；特殊字符密码请走本表单，不要拼连接串。</p>
+        <p className="form-hint">密码与密钥仅保存到系统钥匙串。</p>
       </div>
     </div>
   );
@@ -2444,9 +2438,7 @@ export default function App() {
     return JSON.stringify(scenarios) !== JSON.stringify(comparedScenarios);
   }, [resultSource, scenarios, comparedScenarios]);
   const taskBoardNotice =
-    scenarioSelectionChanged || scenarioConfigChanged
-      ? '场景选择或规则已变更：任务板仍展示上次对比时生效的场景与规则快照；新增/修改场景需重新点击「对比 ⚡」后才会生成对应 SQL。'
-      : null;
+    scenarioSelectionChanged || scenarioConfigChanged ? '场景已变更，重新对比后更新' : null;
   const needConfirm = useMemo(
     () => dataStatus.some((t) => t.status === 'confirm-needed'),
     [dataStatus],
@@ -2870,17 +2862,12 @@ export default function App() {
           {resultError ? (
             <div className="card result-error" role="alert">
               <div className="empty">
-                ⚠️ 对比失败：{resultError}
-                <div className="hint">
-                  请检查 A / B 节点的连接地址、账号与密码后重试；此处不展示任何示例差异，避免与真实结果混淆。
-                </div>
+                对比失败：{resultError}
               </div>
             </div>
           ) : resultSource === null ? (
             <div className="card">
-              <div className="empty">
-                选择场景并点击「对比 ⚡」后，此处按场景规则展示 SQL 任务卡（每卡支持复制 / 导出 / 审查 / Preflight）🍃
-              </div>
+              <div className="empty">尚未对比</div>
             </div>
           ) : (
             <ScenarioTaskBoard
