@@ -98,6 +98,14 @@ export interface DiffItem {
   explain?: string;
 }
 
+/** 节点分组定义（renderer 持久化 + 随节点导出；不含秘密）。 */
+export interface NodeGroup {
+  id: string;
+  name: string;
+  /** 规范化 #rrggbb */
+  color: string;
+}
+
 export interface ExportNodeEntry {
   meta: NodeMeta;
   secretsEnc: SecretsEnc;
@@ -108,6 +116,8 @@ export interface ExportJSON {
   version: 1;
   exportedAt: string;
   nodes: ExportNodeEntry[];
+  /** 由 renderer 导出时附带的分组配置；主进程加密/解密路径忽略该可选字段（旧文件无此字段）。 */
+  groups?: NodeGroup[];
 }
 
 /** M2：对比历史条目（存 history.json，只留最近 20 条：时间 + A/B 别名 + 差异数）。 */

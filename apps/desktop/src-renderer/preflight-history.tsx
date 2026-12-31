@@ -6,6 +6,7 @@
 // - renderer-only 本地状态，不进 Zustand（不动现有 preflight 面板逻辑）。
 
 import { useEffect, useMemo, useState } from 'react';
+import { History, Trash2, X } from 'lucide-react';
 import { diffPreflight, historyGroupKey } from '../src-core/preflight-history';
 import type { PreflightHistoryEntry } from '../src-core/preflight-history';
 import { sanitizeIpcError } from '../src-core/ipc-error';
@@ -136,7 +137,15 @@ export function PreflightHistoryModal({
       }}
     >
       <div className="modal" role="dialog" aria-label="Preflight 历史对比">
-        <div className="modal-title">Preflight 历史对比</div>
+        <div className="modal-head">
+          <div className="modal-title">
+            <History size={15} aria-hidden="true" />
+            Preflight 历史对比
+          </div>
+          <button className="modal-close" aria-label="关闭 Preflight 历史对比" title="关闭" onClick={onClose}>
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
         {loadError ? (
           <div className="empty">{loadError}</div>
         ) : entries === null ? (
@@ -263,9 +272,11 @@ export function PreflightHistoryModal({
               disabled={clearing || !entries || entries.length === 0}
               onClick={handleClear}
             >
+              <Trash2 size={13} aria-hidden="true" />
               {clearing ? '清空中…' : '清空历史'}
             </button>
             <button className="btn btn-primary" onClick={onClose}>
+              <X size={13} aria-hidden="true" />
               关闭
             </button>
           </span>

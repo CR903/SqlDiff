@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "Renderer pre-development checklist and architecture boundaries"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "State split: Zustand vs local UI state, localStorage persistence rules, node/scenario patterns"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "Local component patterns, modal conventions, task card and styling rules"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Test layers, UI invariants, CDP verification and quality gate"}
+{"file": ".trellis/spec/frontend/directory-structure.md", "reason": "Renderer/shared module placement and runtime import boundary"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "Strict TypeScript and shared contract rules"}
+{"file": ".trellis/spec/backend/index.md", "reason": "Main/preload/core ownership and IPC change checklist for ExportJSON compatibility"}

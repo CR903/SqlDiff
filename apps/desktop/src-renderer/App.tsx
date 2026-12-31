@@ -1,9 +1,65 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import {
+  ArrowRightLeft,
+  Cable,
+  CheckCheck,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Database,
+  Download,
+  Eraser,
+  FileCode2,
+  FileSearch,
+  Folder,
+  FolderCog,
+  FolderOpen,
+  GitCompareArrows,
+  History,
+  Layers,
+  LibraryBig,
+  ListChecks,
+  Maximize2,
+  Pencil,
+  Play,
+  PlugZap,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Star,
+  Table2,
+  Trash2,
+  TriangleAlert,
+  Undo2,
+  Upload,
+  Wand2,
+  X,
+  Zap,
+} from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useDesktopStore, type LeftTab, type SlotId } from './store';
-import type { CompareRequest, CompareResult, CoverageReason, DataTableStatus, DiffItem, ExcludedObject, HistoryEntry, NodeMeta, ObjectType, ResultSource, ReviewManifest, SecretBundle } from '../src-core/types';
+import type { CompareRequest, CompareResult, CoverageReason, DataTableStatus, DiffItem, ExcludedObject, HistoryEntry, NodeGroup, NodeMeta, ObjectType, ResultSource, ReviewManifest, SecretBundle } from '../src-core/types';
 import { sanitizeIpcError } from '../src-core/ipc-error';
 import { visibleNodes } from './node-filter';
+import {
+  DEFAULT_NODE_GROUP,
+  NODE_GROUP_PALETTE,
+  groupFilteredNodes,
+  normalizeGroupColor,
+  parseCollapsedGroupIds,
+  parseGroupExportJSON,
+  resolveNodeGroup,
+  serializeCollapsedGroupIds,
+  serializeGroupExportJSON,
+  type SaveNodeGroupInput,
+  type SaveNodeGroupResult,
+} from '../src-core/node-groups';
 import { buildManifest, manifestFileNames, manifestToMarkdown, serializeManifest } from '../src-core/manifest';
 import { applySuggestedEdit, deriveSuggestedEdits, diffItemIdOfSuggestion, preflightFileNames, preflightToDetailMarkdown, preflightToExecutiveMarkdown, serializePreflight, getSummary, type SuggestedEdit } from '../src-core/preflight';
 import type { PreflightReport } from '../src-core/preflight-types';
@@ -61,6 +117,7 @@ const LEFT_TABS: Array<{ value: LeftTab; label: string }> = [
  * 避免一次性高亮全量 SQL 产生数万 DOM 节点；滚动到底部再加载下一页，复制/导出/审查仍基于全量。
  */
 const TASK_SQL_PAGE_SIZE = 30;
+const COLLAPSED_GROUPS_KEY = 'sqldiff.collapsedNodeGroups.v1';
 
 function riskClass(risk: string): string {
   if (risk === 'high') return 'risk-high';
@@ -74,12 +131,127 @@ function riskLabel(risk: string): string {
   return '低';
 }
 
+function groupColorStyle(color: string): CSSProperties {
+  return { '--group-color': normalizeGroupColor(color) } as CSSProperties;
+}
+
 // ---------------------------------------------------------------------------
 // 左栏：节点库
 // ---------------------------------------------------------------------------
 
+function NodeInfoPopover({
+  node,
+  group,
+  latency,
+  rect,
+}: {
+  node: NodeMeta;
+  group: NodeGroup;
+  latency?: number;
+  rect: DOMRect;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const gap = 10;
+    const margin = 8;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    let left = rect.right + gap;
+    if (left + w > window.innerWidth - margin) {
+      left = Math.max(margin, rect.left - w - gap);
+    }
+    let top = rect.top - 4;
+    if (top + h > window.innerHeight - margin) {
+      top = Math.max(margin, window.innerHeight - h - margin);
+    }
+    setPos({ left, top });
+  }, [rect, node, group, latency]);
+
+  const url = `mysql://${node.user}@${node.host}:${node.port}/${node.database}`;
+  return createPortal(
+    <div
+      ref={ref}
+      className="node-info-popover"
+      role="tooltip"
+      style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
+    >
+      <div className="node-info-title">
+        <span className="node-info-title-icon">
+          <Database size={14} />
+        </span>
+        <span>{node.alias}</span>
+      </div>
+      <div className="node-info-row">
+        <span>名称</span>
+        <strong>{node.alias}</strong>
+      </div>
+      <div className="node-info-row">
+        <span>URL</span>
+        <span className="mono node-info-url">{url}</span>
+      </div>
+      <div className="node-info-row">
+        <span>主机</span>
+        <span className="mono">{node.host}</span>
+      </div>
+      <div className="node-info-row">
+        <span>Port</span>
+        <span className="mono">{node.port}</span>
+      </div>
+      <div className="node-info-row">
+        <span>用户名</span>
+        <span className="mono">{node.user}</span>
+      </div>
+      <div className="node-info-row">
+        <span>数据库</span>
+        <span className="mono">{node.database}</span>
+      </div>
+      <div className="node-info-row">
+        <span>类型</span>
+        <span>MySQL</span>
+      </div>
+      <div className="node-info-row">
+        <span>分组</span>
+        <span className="node-info-group">
+          <span className="node-group-swatch" style={{ background: normalizeGroupColor(group.color) }} />
+          {group.name}
+        </span>
+      </div>
+      <div className="node-info-row">
+        <span>SSH</span>
+        <span>
+          {node.ssh.enabled
+            ? `已启用 · ${node.ssh.host || '未填主机'}:${node.ssh.port} / ${node.ssh.user || '未填用户'}`
+            : '未启用'}
+        </span>
+      </div>
+      <div className="node-info-row">
+        <span>连接测试</span>
+        <span className={latency != null ? (latency < 200 ? 'risk-low' : 'risk-med') : ''}>
+          {latency != null ? `${latency}ms` : '未测试'}
+        </span>
+      </div>
+      {node.tags && node.tags.length > 0 && (
+        <div className="node-info-row">
+          <span>标签</span>
+          <span>{node.tags.join('、')}</span>
+        </div>
+      )}
+      <div className="node-info-row">
+        <span>使用次数</span>
+        <span>{node.useCount ?? 0}</span>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 function NodeCard({
   node,
+  group,
   latency,
   testing,
   onPick,
@@ -89,6 +261,7 @@ function NodeCard({
   onTest,
 }: {
   node: NodeMeta;
+  group: NodeGroup;
   latency?: number;
   testing?: boolean;
   onPick: (id: string) => void;
@@ -97,77 +270,114 @@ function NodeCard({
   onRemove: (id: string) => void;
   onTest: (id: string) => void;
 }) {
+  const [hoverRect, setHoverRect] = useState<DOMRect | null>(null);
+  const statusClass = latency == null ? 'unknown' : latency < 200 ? 'ok' : 'slow';
+  const statusTitle =
+    latency == null
+      ? '未测试连接'
+      : latency < 200
+        ? `连接正常（${latency}ms）`
+        : `连接延迟较高（${latency}ms）`;
   return (
-    <div
-      className="node-card"
-      draggable
-      onDragStart={(e) => {
-        e.dataTransfer.setData('text/plain', node.id);
-        e.dataTransfer.effectAllowed = 'copy';
-      }}
-      onClick={() => onPick(node.id)}
-      title="拖拽到中央 A / B 槽（或点击自动放入）"
-    >
-      <div className="node-head">
-        <span className="node-alias">{node.alias}</span>
-        <button
-          className={node.star ? 'star on' : 'star'}
-          title={node.star ? '取消收藏' : '收藏到我的'}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleStar(node.id);
-          }}
-        >
-          {node.star ? '★' : '☆'}
-        </button>
-      </div>
-      <div className="node-meta">
-        {node.host} · {node.database}
-      </div>
-      <div className="node-sub">
-        {[node.group, `用过 ${node.useCount ?? 0} 次`].filter(Boolean).join(' · ')}
-      </div>
-      <div className="node-actions">
-        <button
-          className="mini-btn"
-          title="测试连接（含延迟 ms）"
-          disabled={testing}
-          onClick={(e) => {
-            e.stopPropagation();
-            onTest(node.id);
-          }}
-        >
-          {testing ? '测…' : '测'}
-        </button>
-        {latency != null && (
-          <span className={latency < 50 ? 'latency ok' : 'latency slow'} title="上次测试延迟">
-            {latency}ms
+    <>
+      <div
+        className="node-row"
+        style={groupColorStyle(group.color)}
+        draggable
+        tabIndex={0}
+        aria-label={`节点 ${node.alias}，分组 ${group.name}`}
+        onDragStart={(e) => {
+          e.dataTransfer.setData('text/plain', node.id);
+          e.dataTransfer.effectAllowed = 'copy';
+        }}
+        onClick={() => onPick(node.id)}
+        onMouseEnter={(e) => setHoverRect(e.currentTarget.getBoundingClientRect())}
+        onMouseLeave={() => setHoverRect(null)}
+        onFocus={(e) => setHoverRect(e.currentTarget.getBoundingClientRect())}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHoverRect(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            onPick(node.id);
+          }
+        }}
+      >
+        <span className="node-row-border" aria-hidden="true">
+          <svg width="100%" height="100%">
+            <rect
+              className="node-row-border-rect"
+              x="0"
+              y="0"
+              width="100%"
+              height="100%"
+              rx="8"
+              ry="8"
+              pathLength="100"
+            />
+          </svg>
+        </span>
+        <span className="node-row-icon">
+          <Database size={14} />
+        </span>
+        <span className="node-row-alias">{node.alias}</span>
+        {node.star && (
+          <span className="node-row-star-mark" title="已收藏">
+            ★
           </span>
         )}
-        <span className="node-actions-right">
+        <span className={`node-status-dot ${statusClass}`} title={statusTitle} aria-label={statusTitle} />
+        <span className="node-row-actions">
           <button
-            className="mini-btn"
+            className={node.star ? 'node-action-btn star on' : 'node-action-btn star'}
+            title={node.star ? '取消收藏' : '收藏到我的'}
+            aria-label={node.star ? '取消收藏' : '收藏到我的'}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleStar(node.id);
+            }}
+          >
+            <Star size={12} fill={node.star ? 'currentColor' : 'none'} />
+          </button>
+          <button
+            className="node-action-btn"
+            title="测试连接（含延迟 ms）"
+            aria-label="测试连接"
+            disabled={testing}
+            onClick={(e) => {
+              e.stopPropagation();
+              onTest(node.id);
+            }}
+          >
+            <PlugZap size={12} />
+          </button>
+          <button
+            className="node-action-btn"
             title="编辑节点"
+            aria-label="编辑节点"
             onClick={(e) => {
               e.stopPropagation();
               onEdit(node.id);
             }}
           >
-            改
+            <Pencil size={12} />
           </button>
           <button
-            className="mini-btn danger"
+            className="node-action-btn danger"
             title="删除节点（密钥一并删除）"
+            aria-label="删除节点"
             onClick={(e) => {
               e.stopPropagation();
               onRemove(node.id);
             }}
           >
-            删
+            <Trash2 size={12} />
           </button>
         </span>
       </div>
-    </div>
+      {hoverRect && <NodeInfoPopover node={node} group={group} latency={latency} rect={hoverRect} />}
+    </>
   );
 }
 
@@ -202,6 +412,7 @@ function HistoryRow({
 
 function NodeLibrary({
   nodes,
+  groups,
   history,
   leftTab,
   keyword,
@@ -214,6 +425,7 @@ function NodeLibrary({
   onToggleStar,
   onRestoreHistory,
   onNewNode,
+  onOpenGroups,
   onEditNode,
   onRemoveNode,
   onTestNode,
@@ -224,6 +436,7 @@ function NodeLibrary({
   onImportLegacy,
 }: {
   nodes: NodeMeta[];
+  groups: NodeGroup[];
   history: HistoryEntry[];
   leftTab: LeftTab;
   keyword: string;
@@ -236,6 +449,7 @@ function NodeLibrary({
   onToggleStar: (id: string) => void;
   onRestoreHistory: (entry: HistoryEntry) => void;
   onNewNode: () => void;
+  onOpenGroups: () => void;
   onEditNode: (id: string) => void;
   onRemoveNode: (id: string) => void;
   onTestNode: (id: string) => void;
@@ -250,17 +464,49 @@ function NodeLibrary({
     ? history.filter((h) => `${h.aAlias}${h.bAlias}`.toLowerCase().includes(kw))
     : history;
   const list = visibleNodes(nodes, leftTab, keyword);
+  const grouped = groupFilteredNodes(list, groups);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(() => {
+    try {
+      return new Set(parseCollapsedGroupIds(localStorage.getItem(COLLAPSED_GROUPS_KEY)));
+    } catch {
+      return new Set();
+    }
+  });
+  const toggleGroupCollapsed = (id: string): void => {
+    setCollapsedGroupIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        localStorage.setItem(COLLAPSED_GROUPS_KEY, serializeCollapsedGroupIds(next));
+      } catch {
+        // 离线存储失败不阻塞折叠交互。
+      }
+      return next;
+    });
+  };
   return (
     <aside className="card pane-left">
       <div className="pane-head">
-        <h2>节点库</h2>
-        <button className="link-btn" onClick={onNewNode}>
-          ＋ 新增
-        </button>
+        <h2>
+          <LibraryBig size={15} aria-hidden="true" />
+          节点库
+        </h2>
+        <div className="pane-head-actions">
+          <button className="link-btn" onClick={onOpenGroups} title="管理节点分组与颜色">
+            <FolderCog size={13} aria-hidden="true" />
+            分组
+          </button>
+          <button className="link-btn" onClick={onNewNode}>
+            <Plus size={13} aria-hidden="true" />
+            新增
+          </button>
+        </div>
       </div>
       <div className="lib-tools">
         <button className="link-btn" title="一键导出全部节点 JSON（密码加密，无明文）" onClick={onExport}>
+          <Download size={12} aria-hidden="true" />
           导出
         </button>
         <button
@@ -269,6 +515,7 @@ function NodeLibrary({
           disabled={nodesLoading || nodes.length === 0}
           onClick={onExportDbeaver}
         >
+          <Download size={12} aria-hidden="true" />
           DBeaver
         </button>
         <button
@@ -277,6 +524,7 @@ function NodeLibrary({
           disabled={nodesLoading || nodes.length === 0}
           onClick={onExportDatagrip}
         >
+          <FileCode2 size={12} aria-hidden="true" />
           DataGrip
         </button>
         <button
@@ -284,6 +532,7 @@ function NodeLibrary({
           title="从导出的 JSON 导入恢复（免重输密码）"
           onClick={() => fileRef.current?.click()}
         >
+          <Upload size={12} aria-hidden="true" />
           导入
         </button>
         <button
@@ -291,6 +540,7 @@ function NodeLibrary({
           title="从老 CLI 连接串导入节点（格式：用户名:密码@主机~库名#端口，可选 +SSH段）"
           onClick={onImportLegacy}
         >
+          <Cable size={12} aria-hidden="true" />
           连串
         </button>
         <input
@@ -305,12 +555,15 @@ function NodeLibrary({
           }}
         />
       </div>
-      <input
-        className="node-search"
-        placeholder="搜索 别名 / host / 库名…"
-        value={keyword}
-        onChange={(e) => onKeyword(e.target.value)}
-      />
+      <div className="node-search-wrap">
+        <Search size={13} className="node-search-icon" aria-hidden="true" />
+        <input
+          className="node-search"
+          placeholder="搜索 别名 / host / 库名…"
+          value={keyword}
+          onChange={(e) => onKeyword(e.target.value)}
+        />
+      </div>
       <div className="ltabs">
         {LEFT_TABS.map((t) => (
           <button
@@ -318,6 +571,15 @@ function NodeLibrary({
             className={leftTab === t.value ? 'ltab active' : 'ltab'}
             onClick={() => onTab(t.value)}
           >
+            {t.value === 'all' ? (
+              <Layers size={12} aria-hidden="true" />
+            ) : t.value === 'hist' ? (
+              <History size={12} aria-hidden="true" />
+            ) : t.value === 'mine' ? (
+              <Star size={12} aria-hidden="true" />
+            ) : (
+              <Zap size={12} aria-hidden="true" />
+            )}
             {t.label}
           </button>
         ))}
@@ -333,19 +595,57 @@ function NodeLibrary({
         </div>
       ) : (
         <div className="node-list">
-          {list.map((n) => (
-            <NodeCard
-              key={n.id}
-              node={n}
-              latency={latencies[n.id]}
-              testing={testingId === n.id}
-              onPick={onPick}
-              onToggleStar={onToggleStar}
-              onEdit={onEditNode}
-              onRemove={onRemoveNode}
-              onTest={onTestNode}
-            />
-          ))}
+          {grouped.map((section) => {
+            const collapsed = collapsedGroupIds.has(section.group.id);
+            const groupTotal = nodes.filter(
+              (n) => resolveNodeGroup(n.group, groups).id === section.group.id,
+            ).length;
+            return (
+              <div
+                className={collapsed ? 'node-group-section collapsed' : 'node-group-section'}
+                key={section.group.id}
+                style={groupColorStyle(section.group.color)}
+              >
+                <button
+                  type="button"
+                  className="node-group-head"
+                  aria-expanded={!collapsed}
+                  aria-label={`${collapsed ? '展开' : '折叠'}分组 ${section.group.name}`}
+                  title={collapsed ? '展开分组' : '折叠分组'}
+                  onClick={() => toggleGroupCollapsed(section.group.id)}
+                >
+                  <ChevronRight size={14} className="node-group-chevron" aria-hidden="true" />
+                  {collapsed ? (
+                    <Folder size={15} className="node-group-folder" aria-hidden="true" />
+                  ) : (
+                    <FolderOpen size={15} className="node-group-folder" aria-hidden="true" />
+                  )}
+                  <span className="node-group-name">{section.group.name}</span>
+                  <span className="node-group-count">
+                    {section.nodes.length}/{groupTotal}
+                  </span>
+                </button>
+                {!collapsed && (
+                  <div className="node-group-children">
+                    {section.nodes.map((n) => (
+                      <NodeCard
+                        key={n.id}
+                        node={n}
+                        group={section.group}
+                        latency={latencies[n.id]}
+                        testing={testingId === n.id}
+                        onPick={onPick}
+                        onToggleStar={onToggleStar}
+                        onEdit={onEditNode}
+                        onRemove={onRemoveNode}
+                        onTest={onTestNode}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
           {list.length === 0 && (
             <div className="empty">
               {leftTab === 'mine' ? '暂无收藏' : leftTab === 'fav' ? '暂无常用节点' : '暂无节点'}
@@ -358,6 +658,277 @@ function NodeLibrary({
 }
 
 // ---------------------------------------------------------------------------
+// 节点分组管理弹窗：增删改 + 颜色 + 独立导入导出
+// ---------------------------------------------------------------------------
+
+function NodeGroupModal({
+  groups,
+  nodes,
+  onClose,
+  onSaveGroup,
+  onRemoveGroup,
+  onImportGroups,
+  onToast,
+}: {
+  groups: NodeGroup[];
+  nodes: NodeMeta[];
+  onClose: () => void;
+  onSaveGroup: (input: SaveNodeGroupInput) => Promise<SaveNodeGroupResult>;
+  onRemoveGroup: (id: string) => Promise<boolean>;
+  onImportGroups: (groups: NodeGroup[]) => NodeGroup[];
+  onToast: (msg: string) => void;
+}) {
+  const [editing, setEditing] = useState<{ id: string | null; name: string; color: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const startAdd = (): void => {
+    const unused = NODE_GROUP_PALETTE.find((c) => !groups.some((g) => g.color.toLowerCase() === c)) ?? NODE_GROUP_PALETTE[0];
+    setError(null);
+    setEditing({ id: null, name: '', color: unused });
+  };
+
+  const startEdit = (g: NodeGroup): void => {
+    setError(null);
+    setEditing({ id: g.id, name: g.name, color: normalizeGroupColor(g.color) });
+  };
+
+  const handleExport = async (): Promise<void> => {
+    setError(null);
+    try {
+      const outcome = await saveTextFile(
+        `sqldiff_node_groups_${Date.now()}.json`,
+        serializeGroupExportJSON(groups),
+        '导出节点分组配置',
+      );
+      if (outcome.status === 'canceled') return;
+      const prefix = `已导出 ${groups.length} 个分组（无密码/密钥）`;
+      onToast(
+        outcome.status === 'saved'
+          ? exportSavedMessage(prefix, outcome.filePath)
+          : `${prefix}（当前为预览模式，文件由浏览器下载）`,
+      );
+    } catch (e) {
+      const msg = sanitizeIpcError(e);
+      setError(`导出分组失败：${msg}`);
+    }
+  };
+
+  const handleImportFile = async (file: File): Promise<void> => {
+    setError(null);
+    try {
+      const imported = parseGroupExportJSON(await file.text());
+      const merged = onImportGroups(imported);
+      onToast(`已导入 ${imported.length} 个分组（当前共 ${merged.length} 个，同名已合并）`);
+    } catch (e) {
+      setError(`导入分组失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const handleSave = async (): Promise<void> => {
+    if (!editing) return;
+    setError(null);
+    const isDefault = editing.id === DEFAULT_NODE_GROUP.id;
+    const input: SaveNodeGroupInput = {
+      ...(editing.id ? { id: editing.id } : {}),
+      name: isDefault ? DEFAULT_NODE_GROUP.name : editing.name,
+      color: editing.color,
+    };
+    setBusy(true);
+    try {
+      const res = await onSaveGroup(input);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      onToast(editing.id ? `已更新分组：${res.group.name}` : `已新增分组：${res.group.name}`);
+      setEditing(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async (g: NodeGroup): Promise<void> => {
+    if (g.id === DEFAULT_NODE_GROUP.id) return;
+    if (!window.confirm(`删除分组「${g.name}」？其下节点将回落到默认分组。`)) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const ok = await onRemoveGroup(g.id);
+      if (!ok) {
+        setError(`删除分组失败：${g.name}`);
+        return;
+      }
+      onToast(`已删除分组：${g.name}（节点已回落默认分组）`);
+      if (editing?.id === g.id) setEditing(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="modal-mask"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modal node-group-modal" role="dialog" aria-label="节点分组管理">
+        <div className="modal-head">
+          <div className="modal-title">
+            <FolderCog size={15} aria-hidden="true" />
+            节点分组管理
+          </div>
+          <button className="modal-close" aria-label="关闭节点分组管理" title="关闭" onClick={onClose}>
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="node-group-tools">
+          <button className="btn btn-sm btn-primary" onClick={startAdd} disabled={busy}>
+            <Plus size={13} aria-hidden="true" />
+            新增分组
+          </button>
+          <span className="node-group-tools-right">
+            <button
+              className="btn btn-sm"
+              onClick={() => void handleExport()}
+              title="导出分组名称与颜色（不含任何密码/密钥）"
+            >
+              <Download size={13} aria-hidden="true" />
+              导出分组
+            </button>
+            <button
+              className="btn btn-sm"
+              onClick={() => fileRef.current?.click()}
+              title="导入 SqlDiff 分组配置 JSON（同名合并颜色）"
+            >
+              <Upload size={13} aria-hidden="true" />
+              导入分组
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="application/json,.json"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) void handleImportFile(f);
+              }}
+            />
+          </span>
+        </div>
+        <div className="node-group-manage-list">
+          {groups.map((g) => {
+            const count = nodes.filter((n) => resolveNodeGroup(n.group, groups).id === g.id).length;
+            const isDefault = g.id === DEFAULT_NODE_GROUP.id;
+            return (
+              <div
+                className={editing?.id === g.id ? 'node-group-manage-row active' : 'node-group-manage-row'}
+                key={g.id}
+                style={groupColorStyle(g.color)}
+              >
+                <span className="node-group-swatch large" />
+                <div className="node-group-manage-main">
+                  <span className="node-group-manage-name">{g.name}</span>
+                  {isDefault && <span className="badge b-obj">默认</span>}
+                </div>
+                <span className="node-group-manage-meta">
+                  {count} 个节点 · {normalizeGroupColor(g.color).toUpperCase()}
+                </span>
+                <div className="node-group-manage-actions">
+                  <button
+                    className="mini-btn"
+                    onClick={() => startEdit(g)}
+                    aria-label={isDefault ? '修改默认分组颜色' : '编辑分组'}
+                    title={isDefault ? '修改默认分组颜色' : '编辑分组'}
+                  >
+                    <Pencil size={12} aria-hidden="true" />
+                  </button>
+                  <button
+                    className="mini-btn danger"
+                    disabled={isDefault || busy}
+                    onClick={() => void handleDelete(g)}
+                    aria-label="删除分组"
+                    title={isDefault ? '默认分组不可删除' : '删除分组（其下节点回落默认分组）'}
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        {editing && (
+          <div className="node-group-editor">
+            <div className="scenario-rules-head">
+              <span>{editing.id ? '编辑分组' : '新增分组'}</span>
+            </div>
+            <label className="form-row">
+              <span>名称 *</span>
+              <input
+                className="form-input"
+                value={editing.id === DEFAULT_NODE_GROUP.id ? DEFAULT_NODE_GROUP.name : editing.name}
+                disabled={editing.id === DEFAULT_NODE_GROUP.id}
+                onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                placeholder="如：生产 / 预发 / 本地"
+              />
+            </label>
+            <div className="form-row">
+              <span>颜色</span>
+              <div className="node-group-color-pick">
+                <div className="node-group-palette" role="group" aria-label="预设分组颜色">
+                  {NODE_GROUP_PALETTE.map((c) => {
+                    const selected = normalizeGroupColor(editing.color) === c;
+                    return (
+                      <button
+                        type="button"
+                        key={c}
+                        className={selected ? 'node-group-color-btn selected' : 'node-group-color-btn'}
+                        style={{ background: c }}
+                        aria-label={`选择颜色 ${c}`}
+                        aria-pressed={selected}
+                        title={c}
+                        onClick={() => setEditing({ ...editing, color: c })}
+                      />
+                    );
+                  })}
+                </div>
+                <label className="node-group-custom-color">
+                  <span>自定义</span>
+                  <input
+                    type="color"
+                    value={normalizeGroupColor(editing.color)}
+                    aria-label="自定义分组颜色"
+                    onChange={(e) => setEditing({ ...editing, color: e.target.value })}
+                  />
+                  <span className="mono">{normalizeGroupColor(editing.color).toUpperCase()}</span>
+                </label>
+              </div>
+            </div>
+            <div className="node-group-editor-actions">
+              <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setEditing(null)}>
+                <X size={13} aria-hidden="true" />
+                取消
+              </button>
+              <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => void handleSave()}>
+                <Save size={13} aria-hidden="true" />
+                {busy ? '保存中…' : '保存分组'}
+              </button>
+            </div>
+          </div>
+        )}
+        {error && <div className="form-err">{error}</div>}
+        <p className="form-hint">
+          未设置分组、分组被删除或无法匹配的节点自动归入默认分组。分组颜色用于节点卡、A/B 槽与任务卡提醒；配置不含任何密码/密钥。
+        </p>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // 中上：对比槽
 // ---------------------------------------------------------------------------
 
@@ -365,12 +936,14 @@ function Slot({
   which,
   nodeId,
   nodes,
+  group,
   onDropNode,
   onSelect,
 }: {
   which: 'A' | 'B';
   nodeId: string | null;
   nodes: NodeMeta[];
+  group: NodeGroup;
   onDropNode: (which: SlotId, id: string) => void;
   onSelect: (which: SlotId, id: string | null) => void;
 }) {
@@ -378,6 +951,7 @@ function Slot({
   return (
     <div
       className={node ? 'slot filled' : 'slot'}
+      style={node ? groupColorStyle(group.color) : undefined}
       onDragOver={(e) => {
         e.preventDefault();
         e.dataTransfer.dropEffect = 'copy';
@@ -395,6 +969,10 @@ function Slot({
             <div className="slot-node">{node.alias}</div>
             <div className="slot-node-sub">
               {node.host} · {node.database}
+            </div>
+            <div className="slot-group-badge">
+              <span className="node-group-swatch" />
+              {group.name}
             </div>
           </>
         ) : (
@@ -472,6 +1050,7 @@ function ScenarioRulesPopover({
 
 function CompareSlots({
   nodes,
+  groups,
   slotA,
   slotB,
   scenarios,
@@ -494,6 +1073,7 @@ function CompareSlots({
   onToggleCollapsed,
 }: {
   nodes: NodeMeta[];
+  groups: NodeGroup[];
   slotA: string | null;
   slotB: string | null;
   scenarios: Scenario[];
@@ -523,6 +1103,8 @@ function CompareSlots({
   const nodeB = nodes.find((n) => n.id === slotB) ?? null;
   const aliasA = nodeA?.alias ?? '未选 A';
   const aliasB = nodeB?.alias ?? '未选 B';
+  const groupA = resolveNodeGroup(nodeA?.group, groups);
+  const groupB = resolveNodeGroup(nodeB?.group, groups);
   const [hoveredScenario, setHoveredScenario] = useState<{ scenario: Scenario; rect: DOMRect } | null>(null);
 
   useEffect(() => {
@@ -533,16 +1115,18 @@ function CompareSlots({
       <div className="compare-body">
         <div className="compare-body-inner">
           <div className="slots">
-            <Slot which="A" nodeId={slotA} nodes={nodes} onDropNode={onDropNode} onSelect={onSelect} />
+            <Slot which="A" nodeId={slotA} nodes={nodes} group={groupA} onDropNode={onDropNode} onSelect={onSelect} />
             <div className="slot-actions">
               <button className="btn" title="交换 A/B（替代老 --reverse）" onClick={onSwap}>
-                ⇄ 交换
+                <ArrowRightLeft size={14} aria-hidden="true" />
+                交换
               </button>
               <button className="btn btn-ghost" onClick={onClear}>
+                <Eraser size={14} aria-hidden="true" />
                 清空
               </button>
             </div>
-            <Slot which="B" nodeId={slotB} nodes={nodes} onDropNode={onDropNode} onSelect={onSelect} />
+            <Slot which="B" nodeId={slotB} nodes={nodes} group={groupB} onDropNode={onDropNode} onSelect={onSelect} />
           </div>
           <div className="scenario-pick-row">
             <div className="scenario-pick-head">
@@ -551,6 +1135,7 @@ function CompareSlots({
                 已选 {selectedScenarios.length} / {enabledScenarios.length}
               </span>
               <button className="link-btn" onClick={onManageScenarios} title="新增 / 编辑 / 复制 / 删除场景规则">
+                <Settings2 size={13} aria-hidden="true" />
                 管理场景
               </button>
             </div>
@@ -594,10 +1179,12 @@ function CompareSlots({
               onChange={(e) => onTableFilter(e.target.value)}
             />
             <button className="btn btn-primary" disabled={!canRun} onClick={onRun} title="快捷键 ⌘/Ctrl + Enter">
-              {comparing ? '对比中…' : '对比 ⚡'}
+              <Play size={14} aria-hidden="true" />
+              {comparing ? '对比中…' : '对比'}
             </button>
             {comparing && (
               <button className="btn btn-ghost" onClick={onCancel} title="中断数据拉取（结构对比不可中断）">
+                <X size={13} aria-hidden="true" />
                 取消
               </button>
             )}
@@ -615,13 +1202,15 @@ function CompareSlots({
         <div className="compare-collapsed-summary" aria-live="polite">
           <div className="compare-collapsed-item">
             <span className="compare-collapsed-label">A</span>
+            {nodeA && <span className="node-group-swatch" style={{ background: normalizeGroupColor(groupA.color) }} />}
             <span className="mono">{aliasA}</span>
-            {nodeA && <span className="hint">{nodeA.host} · {nodeA.database}</span>}
+            {nodeA && <span className="hint">{groupA.name} · {nodeA.host} · {nodeA.database}</span>}
           </div>
           <div className="compare-collapsed-item">
             <span className="compare-collapsed-label">B</span>
+            {nodeB && <span className="node-group-swatch" style={{ background: normalizeGroupColor(groupB.color) }} />}
             <span className="mono">{aliasB}</span>
-            {nodeB && <span className="hint">{nodeB.host} · {nodeB.database}</span>}
+            {nodeB && <span className="hint">{groupB.name} · {nodeB.host} · {nodeB.database}</span>}
           </div>
           <div className="compare-collapsed-item">
             <span className="compare-collapsed-label">场景 {selectedScenarios.length}/{enabledScenarios.length}</span>
@@ -820,20 +1409,24 @@ function ScenarioModal({
     >
       <div className="modal modal-wide" role="dialog" aria-label="场景管理">
         <div className="modal-head">
-          <div className="modal-title">场景管理</div>
+          <div className="modal-title">
+            <Settings2 size={15} aria-hidden="true" />
+            场景管理
+          </div>
           <button
             className="modal-close"
             aria-label="关闭场景管理"
             title="关闭"
             onClick={onClose}
           >
-            ×
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
         <div className="scenario-manage">
           <div className="scenario-manage-list">
             <button className="btn btn-sm btn-primary" onClick={handleAdd}>
-              ＋ 新建场景
+              <Plus size={13} aria-hidden="true" />
+              新建场景
             </button>
             <div className="scenario-manage-items">
               {scenarios.map((s) => (
@@ -862,6 +1455,7 @@ function ScenarioModal({
               {scenarios.length === 0 && <div className="empty">暂无场景，点上方新建或恢复默认</div>}
             </div>
             <button className="link-btn" onClick={handleReset}>
+              <RotateCcw size={13} aria-hidden="true" />
               恢复默认场景
             </button>
           </div>
@@ -883,7 +1477,8 @@ function ScenarioModal({
                 <div className="scenario-rules-head">
                   <span>规则（对象 × 动作）</span>
                   <button className="mini-btn" onClick={addRule}>
-                    ＋ 添加规则
+                    <Plus size={12} aria-hidden="true" />
+                    添加规则
                   </button>
                 </div>
                 <div className="scenario-rule-list">
@@ -922,9 +1517,10 @@ function ScenarioModal({
                       <button
                         className="mini-btn danger"
                         title="删除该规则"
+                        aria-label="删除该规则"
                         onClick={() => removeRule(r.id)}
                       >
-                        删
+                        <Trash2 size={12} aria-hidden="true" />
                       </button>
                     </div>
                   ))}
@@ -944,14 +1540,17 @@ function ScenarioModal({
             {draft && (
               <>
                 <button className="btn btn-ghost" onClick={handleDuplicate}>
+                  <Copy size={13} aria-hidden="true" />
                   复制场景
                 </button>
                 <button className="btn btn-ghost" onClick={handleRemove}>
+                  <Trash2 size={13} aria-hidden="true" />
                   删除场景
                 </button>
               </>
             )}
             <button className="btn btn-primary" disabled={!draft} onClick={handleSave}>
+              <Save size={13} aria-hidden="true" />
               保存场景
             </button>
           </span>
@@ -965,15 +1564,34 @@ function ScenarioModal({
 // 任务板：按场景分组，场景内每规则一张任务卡（横向滚动）
 // ---------------------------------------------------------------------------
 
+function cardPreflightDisabledReason(
+  card: ScenarioTaskCard,
+  resultSource: ResultSource | null,
+  lastCompareRequest: CompareRequest | null,
+  comparing: boolean,
+  preflightRunningKey: string | null,
+): string | null {
+  if (resultSource !== 'real') return 'demo 结果不可运行 Preflight';
+  if (lastCompareRequest == null) return '请先完成一次真实比较';
+  if (comparing) return '对比中不可运行 Preflight';
+  if (preflightRunningKey != null) return 'Preflight 运行中…';
+  if (!card.items.some((it) => it.objectType === 'table')) return 'Preflight 仅支持表级 DDL';
+  return null;
+}
+
 function TaskCard({
   card,
   aName,
   bName,
+  aGroup,
+  bGroup,
   canReview,
   preflightReport,
   preflightRunning,
   preflightDisabledReason,
   overrides,
+  expanded,
+  onFullscreen,
   onReview,
   onShowRisk,
   onRunPreflight,
@@ -985,11 +1603,15 @@ function TaskCard({
   card: ScenarioTaskCard;
   aName: string;
   bName: string;
+  aGroup: NodeGroup;
+  bGroup: NodeGroup;
   canReview: boolean;
   preflightReport?: PreflightReport;
   preflightRunning: boolean;
   preflightDisabledReason: string | null;
   overrides: Record<string, string>;
+  expanded?: boolean;
+  onFullscreen?: () => void;
   onReview: (card: ScenarioTaskCard) => void;
   onShowRisk: (card: ScenarioTaskCard) => void;
   onRunPreflight: (card: ScenarioTaskCard) => void;
@@ -1082,14 +1704,51 @@ function TaskCard({
   };
 
   return (
-    <div className="card task-card" role="article" aria-label={`任务卡 ${title}`}>
+    <div
+      className={expanded ? 'card task-card expanded' : 'card task-card'}
+      role="article"
+      aria-label={`任务卡 ${title}`}
+      style={
+        {
+          '--a-group-color': normalizeGroupColor(aGroup.color),
+          '--b-group-color': normalizeGroupColor(bGroup.color),
+        } as CSSProperties
+      }
+    >
       <div className="task-card-head">
+        <div className="task-card-color-split" aria-hidden="true" />
         <div className="task-card-title">
           <span className="task-rule-label">{title}</span>
           <span className="badge b-obj">{items.length} 条</span>
+          {!expanded && onFullscreen && (
+            <button
+              type="button"
+              className="task-fullscreen-btn"
+              aria-label={`全屏查看任务卡 ${title}`}
+              title="全屏查看任务卡"
+              onClick={(e) => {
+                e.stopPropagation();
+                onFullscreen();
+              }}
+            >
+              <Maximize2 size={15} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        <div className="task-card-direction">
+          <span className="task-card-group-badge" style={groupColorStyle(aGroup.color)}>
+            <span className="node-group-swatch" />A · {aGroup.name}
+          </span>
+          <span className="task-card-direction-arrow">→</span>
+          <span className="task-card-group-badge" style={groupColorStyle(bGroup.color)}>
+            <span className="node-group-swatch" />B · {bGroup.name}
+          </span>
         </div>
         {hasDrop && (
-          <div className="drop-alert task-drop-alert">⚠️ 含 DROP 高危语句，执行前请备份</div>
+          <div className="drop-alert task-drop-alert">
+            <TriangleAlert size={14} aria-hidden="true" />
+            含 DROP 高危语句，执行前请备份
+          </div>
         )}
       </div>
       <div className="sql-mode">
@@ -1115,7 +1774,8 @@ function TaskCard({
           onClick={() => void handleCopy()}
           title="复制该任务卡全部 SQL（含头注释；含 DROP 需二次确认）"
         >
-          ⧉ 复制
+          <Copy size={13} aria-hidden="true" />
+          复制
         </button>
         <button
           className="btn btn-sm"
@@ -1123,6 +1783,7 @@ function TaskCard({
           onClick={() => void handleExport()}
           title="导出该任务卡全部 SQL 为 .sql"
         >
+          <Download size={13} aria-hidden="true" />
           导出 .sql
         </button>
         <button
@@ -1131,6 +1792,7 @@ function TaskCard({
           onClick={() => onReview(card)}
           title={canReview ? '打开该任务卡的审查报告预览（可导出 JSON + Markdown）' : '仅真实比较可生成审查报告预览'}
         >
+          <FileSearch size={13} aria-hidden="true" />
           审查
         </button>
         <button
@@ -1143,7 +1805,8 @@ function TaskCard({
               : `查看风险说明（${items.length} 条，最高${riskLabel(maxRisk)}风险）`
           }
         >
-          ⚠ 风险
+          <TriangleAlert size={13} aria-hidden="true" />
+          风险
         </button>
         <button
           className="btn btn-sm"
@@ -1151,6 +1814,7 @@ function TaskCard({
           onClick={() => onRunPreflight(card)}
           title={preflightDisabledReason ?? '对该任务卡的表级 DDL 运行只读 Preflight 检查'}
         >
+          <ShieldCheck size={13} aria-hidden="true" />
           {preflightRunning ? 'Preflight 运行中…' : 'Preflight'}
         </button>
       </div>
@@ -1197,6 +1861,8 @@ function ScenarioTaskBoard({
   overrides,
   aName,
   bName,
+  aGroup,
+  bGroup,
   notice,
   onReview,
   onShowRisk,
@@ -1205,6 +1871,7 @@ function ScenarioTaskBoard({
   onApplySuggestion,
   onRevertSuggestion,
   onToast,
+  onFullscreen,
 }: {
   groups: ScenarioGroup[];
   resultSource: ResultSource | null;
@@ -1215,6 +1882,8 @@ function ScenarioTaskBoard({
   overrides: Record<string, string>;
   aName: string;
   bName: string;
+  aGroup: NodeGroup;
+  bGroup: NodeGroup;
   notice: string | null;
   onReview: (card: ScenarioTaskCard) => void;
   onShowRisk: (card: ScenarioTaskCard) => void;
@@ -1223,6 +1892,7 @@ function ScenarioTaskBoard({
   onApplySuggestion: (edit: SuggestedEdit) => void;
   onRevertSuggestion: (edit: SuggestedEdit) => void;
   onToast: (msg: string) => void;
+  onFullscreen: (card: ScenarioTaskCard) => void;
 }) {
   const canReview = resultSource === 'real' && lastCompareRequest != null && !comparing;
   if (groups.length === 0) {
@@ -1256,24 +1926,21 @@ function ScenarioTaskBoard({
         {groups.map((group) => (
           <section className="task-group" key={group.scenario.id} aria-label={`场景 ${group.scenario.name}`}>
             <div className="task-group-head">
-              <h3>{group.scenario.name}</h3>
+              <h3>
+                <ListChecks size={14} aria-hidden="true" />
+                {group.scenario.name}
+              </h3>
               <span className="hint">{group.cards.length} 条规则</span>
             </div>
             <div className="task-cards">
               {group.cards.map((card) => {
-                const hasTableDdl = card.items.some((it) => it.objectType === 'table');
-                let preflightDisabledReason: string | null = null;
-                if (resultSource !== 'real') {
-                  preflightDisabledReason = 'demo 结果不可运行 Preflight';
-                } else if (lastCompareRequest == null) {
-                  preflightDisabledReason = '请先完成一次真实比较';
-                } else if (comparing) {
-                  preflightDisabledReason = '对比中不可运行 Preflight';
-                } else if (preflightRunningKey != null) {
-                  preflightDisabledReason = 'Preflight 运行中…';
-                } else if (!hasTableDdl) {
-                  preflightDisabledReason = 'Preflight 仅支持表级 DDL';
-                }
+                const preflightDisabledReason = cardPreflightDisabledReason(
+                  card,
+                  resultSource,
+                  lastCompareRequest,
+                  comparing,
+                  preflightRunningKey,
+                );
                 const report = preflightResults[card.key];
                 return (
                   <TaskCard
@@ -1281,6 +1948,8 @@ function ScenarioTaskBoard({
                     card={card}
                     aName={aName}
                     bName={bName}
+                    aGroup={aGroup}
+                    bGroup={bGroup}
                     canReview={canReview}
                     preflightReport={report}
                     preflightRunning={preflightRunningKey === card.key}
@@ -1293,6 +1962,7 @@ function ScenarioTaskBoard({
                     onApplySuggestion={onApplySuggestion}
                     onRevertSuggestion={onRevertSuggestion}
                     onToast={onToast}
+                    onFullscreen={() => onFullscreen(card)}
                   />
                 );
               })}
@@ -1304,6 +1974,115 @@ function ScenarioTaskBoard({
             </div>
           </section>
         ))}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 任务卡全屏弹窗：复用同一 TaskCard（SQL 分页 / 复制 / 导出 / 审查 / 风险 / Preflight）
+// ---------------------------------------------------------------------------
+
+function TaskCardFullscreenModal({
+  card,
+  aName,
+  bName,
+  aGroup,
+  bGroup,
+  resultSource,
+  lastCompareRequest,
+  comparing,
+  preflightReport,
+  preflightRunning,
+  preflightDisabledReason,
+  overrides,
+  onClose,
+  onReview,
+  onShowRisk,
+  onRunPreflight,
+  onExportPreflight,
+  onApplySuggestion,
+  onRevertSuggestion,
+  onToast,
+}: {
+  card: ScenarioTaskCard;
+  aName: string;
+  bName: string;
+  aGroup: NodeGroup;
+  bGroup: NodeGroup;
+  resultSource: ResultSource | null;
+  lastCompareRequest: CompareRequest | null;
+  comparing: boolean;
+  preflightReport?: PreflightReport;
+  preflightRunning: boolean;
+  preflightDisabledReason: string | null;
+  overrides: Record<string, string>;
+  onClose: () => void;
+  onReview: (card: ScenarioTaskCard) => void;
+  onShowRisk: (card: ScenarioTaskCard) => void;
+  onRunPreflight: (card: ScenarioTaskCard) => void;
+  onExportPreflight: (report: PreflightReport) => void;
+  onApplySuggestion: (edit: SuggestedEdit) => void;
+  onRevertSuggestion: (edit: SuggestedEdit) => void;
+  onToast: (msg: string) => void;
+}) {
+  const title = ruleLabel(card.rule);
+  const canReview = resultSource === 'real' && lastCompareRequest != null && !comparing;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div
+      className="modal-mask"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="modal task-card-fullscreen-modal"
+        role="dialog"
+        aria-label={`任务卡全屏查看 ${card.scenarioName} ${title}`}
+      >
+        <div className="modal-head">
+          <div className="modal-title">
+            <Maximize2 size={15} aria-hidden="true" />
+            任务卡全屏查看 · {card.scenarioName} / {title}
+          </div>
+          <button
+            className="modal-close"
+            aria-label="关闭全屏任务卡"
+            title="关闭（Esc）"
+            onClick={onClose}
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="task-card-fullscreen-body">
+          <TaskCard
+            card={card}
+            aName={aName}
+            bName={bName}
+            aGroup={aGroup}
+            bGroup={bGroup}
+            canReview={canReview}
+            preflightReport={preflightReport}
+            preflightRunning={preflightRunning}
+            preflightDisabledReason={preflightDisabledReason}
+            overrides={overrides}
+            expanded
+            onReview={onReview}
+            onShowRisk={onShowRisk}
+            onRunPreflight={onRunPreflight}
+            onExportPreflight={onExportPreflight}
+            onApplySuggestion={onApplySuggestion}
+            onRevertSuggestion={onRevertSuggestion}
+            onToast={onToast}
+          />
+        </div>
       </div>
     </div>
   );
@@ -1334,14 +2113,17 @@ function ReviewPreviewModal({
     >
       <div className="modal modal-wide" role="dialog" aria-label="审查报告预览">
         <div className="modal-head">
-          <div className="modal-title">审查报告预览 · {title}</div>
+          <div className="modal-title">
+            <FileSearch size={15} aria-hidden="true" />
+            审查报告预览 · {title}
+          </div>
           <button
             className="modal-close"
             aria-label="关闭审查报告预览"
             title="关闭"
             onClick={onClose}
           >
-            ×
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
         <div className="review-meta hint">
@@ -1353,6 +2135,7 @@ function ReviewPreviewModal({
         <div className="modal-actions">
           <span className="modal-actions-right">
             <button className="btn btn-primary" onClick={onExport}>
+              <Download size={13} aria-hidden="true" />
               导出 JSON + Markdown
             </button>
           </span>
@@ -1384,6 +2167,7 @@ function RiskModal({
       <div className="modal modal-wide" role="dialog" aria-label="风险说明">
         <div className="modal-head">
           <div className="modal-title">
+            <TriangleAlert size={15} aria-hidden="true" />
             风险说明 · {card.scenarioName} / {title}（{card.items.length} 条）
           </div>
           <button
@@ -1392,7 +2176,7 @@ function RiskModal({
             title="关闭"
             onClick={onClose}
           >
-            ×
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
         {card.items.length === 0 ? (
@@ -1450,7 +2234,10 @@ function PreflightSuggestions({
   return (
     <div className="preflight-suggestions" role="region" aria-label="可应用的加速建议">
       <div className="preflight-suggestions-head">
-        <strong>加速建议（{edits.length}）</strong>
+        <strong>
+          <Sparkles size={13} aria-hidden="true" />
+          加速建议（{edits.length}）
+        </strong>
       </div>
       {edits.map((edit) => {
         const diffItemId = diffItemIdOfSuggestion(edit.issueId);
@@ -1474,6 +2261,7 @@ function PreflightSuggestions({
             )}
             {applied ? (
               <button className="mini-btn" onClick={() => onRevert(edit)} title="撤销本次应用，恢复原文">
+                <Undo2 size={12} aria-hidden="true" />
                 撤销
               </button>
             ) : (
@@ -1640,8 +2428,12 @@ function DataSection({
   return (
     <div className="card">
       <div className="pane-head">
-        <h2>数据表映射</h2>
+        <h2>
+          <Table2 size={15} aria-hidden="true" />
+          数据表映射
+        </h2>
         <button className="btn btn-sm" disabled={listsLoading} onClick={onLoadLists}>
+          <RefreshCw size={13} aria-hidden="true" />
           {listsLoading ? '载入中…' : '载入表清单（同名自动配对）'}
         </button>
       </div>
@@ -1671,8 +2463,13 @@ function DataSection({
               </option>
             ))}
           </select>
-          <button className="mini-btn danger" title="删除本行映射" onClick={() => onRemovePair(i)}>
-            删
+          <button
+            className="mini-btn danger"
+            title="删除本行映射"
+            aria-label="删除本行映射"
+            onClick={() => onRemovePair(i)}
+          >
+            <Trash2 size={12} aria-hidden="true" />
           </button>
         </div>
       ))}
@@ -1706,6 +2503,7 @@ function DataSection({
             setAddB('');
           }}
         >
+          <Plus size={12} aria-hidden="true" />
           加一行
         </button>
       </div>
@@ -1727,8 +2525,10 @@ function DataSection({
       )}
       {needConfirm && (
         <div className="drop-alert">
-          ⚠️ 部分大表行数超阈（当前阈值 {threshold}），已跳过。请确认后重跑。
+          <TriangleAlert size={14} aria-hidden="true" />
+          部分大表行数超阈（当前阈值 {threshold}），已跳过。请确认后重跑。
           <button className="btn btn-sm btn-primary" onClick={onConfirmRerun} title="二次确认超阈大表并重跑">
+            <Play size={12} aria-hidden="true" />
             确认并重跑
           </button>
         </div>
@@ -1856,15 +2656,20 @@ function ExportModal({
       }}
     >
       <div className="modal" role="dialog" aria-label={`导出到 ${title}`}>
-        <div className="modal-title">导出到 {title}</div>
+        <div className="modal-title">
+          <Download size={15} aria-hidden="true" />
+          导出到 {title}
+        </div>
         <div className="dbeaver-export-warning">{bannerText}</div>
         <div className="dbeaver-select-actions">
           <span>已选 {selectedCount} / {nodes.length}</span>
           <span className="dbeaver-select-buttons">
             <button className="mini-btn" disabled={exporting || nodes.length === 0} onClick={selectAll}>
+              <CheckCheck size={12} aria-hidden="true" />
               全选
             </button>
             <button className="mini-btn" disabled={exporting || selectedCount === 0} onClick={selectNone}>
+              <Square size={12} aria-hidden="true" />
               全不选
             </button>
           </span>
@@ -1894,6 +2699,7 @@ function ExportModal({
           <span className="form-hint">{fileHint}</span>
           <span className="modal-actions-right">
             <button className="btn btn-ghost" disabled={exporting} onClick={onClose}>
+              <X size={13} aria-hidden="true" />
               取消
             </button>
             <button
@@ -1901,6 +2707,7 @@ function ExportModal({
               disabled={exporting || selectedCount === 0}
               onClick={() => void handleExport()}
             >
+              <Download size={13} aria-hidden="true" />
               {exporting ? '导出中…' : `导出 ${selectedCount} 个节点`}
             </button>
           </span>
@@ -1916,10 +2723,12 @@ function ExportModal({
 
 function NodeModal({
   editing,
+  groups,
   onClose,
   onSaved,
 }: {
   editing: NodeMeta | null;
+  groups: NodeGroup[];
   onClose: () => void;
   onSaved: (msg: string) => void;
 }) {
@@ -1931,7 +2740,10 @@ function NodeModal({
   const [user, setUser] = useState(editing?.user ?? 'root');
   const [password, setPassword] = useState('');
   const [database, setDatabase] = useState(editing?.database ?? '');
-  const [group, setGroup] = useState(editing?.group ?? '');
+  const resolvedGroup = resolveNodeGroup(editing?.group, groups);
+  const [group, setGroup] = useState(
+    !editing?.group || resolvedGroup.id === DEFAULT_NODE_GROUP.id ? '' : resolvedGroup.name,
+  );
   const [tags, setTags] = useState((editing?.tags ?? []).join(', '));
   const [star, setStar] = useState(editing?.star ?? false);
   const [sshEnabled, setSshEnabled] = useState(editing?.ssh.enabled ?? false);
@@ -2060,7 +2872,10 @@ function NodeModal({
       }}
     >
       <div className="modal" role="dialog" aria-label={editing ? '编辑节点' : '新增节点'}>
-        <div className="modal-title">{editing ? '编辑节点' : '新增节点'}</div>
+        <div className="modal-title">
+          {editing ? <Pencil size={15} aria-hidden="true" /> : <Plus size={15} aria-hidden="true" />}
+          {editing ? '编辑节点' : '新增节点'}
+        </div>
         <div className="form-grid">
           <label className="form-row">
             <span>别名 *</span>
@@ -2094,7 +2909,13 @@ function NodeModal({
           </label>
           <label className="form-row">
             <span>分组</span>
-            <input className="form-input" value={group} onChange={(e) => setGroup(e.target.value)} placeholder="生产" />
+            <select className="form-input" value={group} onChange={(e) => setGroup(e.target.value)}>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id === DEFAULT_NODE_GROUP.id ? '' : g.name}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="form-row">
             <span>标签（逗号分隔）</span>
@@ -2168,13 +2989,16 @@ function NodeModal({
         {testMsg && <div className={testOk ? 'form-ok' : 'form-err'}>{testMsg}</div>}
         <div className="modal-actions">
           <button className="btn" disabled={testing} onClick={() => void handleTest()}>
+            <PlugZap size={14} aria-hidden="true" />
             {testing ? '测试中…' : '测试连接'}
           </button>
           <span className="modal-actions-right">
             <button className="btn btn-ghost" onClick={onClose}>
+              <X size={13} aria-hidden="true" />
               取消
             </button>
             <button className="btn btn-primary" disabled={saving} onClick={() => void handleSave()}>
+              <Save size={13} aria-hidden="true" />
               {saving ? '保存中…' : '保存'}
             </button>
           </span>
@@ -2255,7 +3079,10 @@ function LegacyImportModal({ onClose, onImported }: { onClose: () => void; onImp
   return (
     <div className="modal-mask" onClick={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
       <div className="modal modal-wide" role="dialog" aria-label="从老 CLI 连接串导入">
-        <div className="modal-title">从老 CLI 连接串导入</div>
+        <div className="modal-title">
+          <Cable size={15} aria-hidden="true" />
+          从老 CLI 连接串导入
+        </div>
         <div className="form-grid">
           <div className="legacy-intro">
             <p>
@@ -2293,6 +3120,7 @@ function LegacyImportModal({ onClose, onImported }: { onClose: () => void; onImp
 
           <div className="legacy-preview-row">
             <button className="btn btn-ghost btn-sm" onClick={() => handleParse(LEGACY_EXAMPLE)}>
+              <Wand2 size={13} aria-hidden="true" />
               填入示例
             </button>
           </div>
@@ -2383,7 +3211,10 @@ function LegacyImportModal({ onClose, onImported }: { onClose: () => void; onImp
 
           <div className="modal-actions">
             <span className="modal-actions-right">
-              <button className="btn btn-ghost" disabled={busy} onClick={onClose}>取消</button>
+              <button className="btn btn-ghost" disabled={busy} onClick={onClose}>
+                <X size={13} aria-hidden="true" />
+                取消
+              </button>
               <button
                 className="btn btn-primary"
                 disabled={busy || !draft || draftErrs.length > 0}
@@ -2409,6 +3240,7 @@ function LegacyImportModal({ onClose, onImported }: { onClose: () => void; onImp
 
 export default function App() {
   const nodes = useDesktopStore((s) => s.nodes);
+  const nodeGroups = useDesktopStore((s) => s.nodeGroups);
   const history = useDesktopStore((s) => s.history);
   const leftTab = useDesktopStore((s) => s.leftTab);
   const nodeKeyword = useDesktopStore((s) => s.nodeKeyword);
@@ -2473,9 +3305,13 @@ export default function App() {
   const testNode = useDesktopStore((s) => s.testNode);
   const exportDoc = useDesktopStore((s) => s.exportDoc);
   const importDoc = useDesktopStore((s) => s.importDoc);
+  const saveNodeGroup = useDesktopStore((s) => s.saveNodeGroup);
+  const removeNodeGroup = useDesktopStore((s) => s.removeNodeGroup);
+  const importNodeGroups = useDesktopStore((s) => s.importNodeGroups);
 
   // 节点管理本地状态：表单 Modal + 导出 Modal（DBeaver/DataGrip）+ 老串导入 Modal + 单卡测试延迟。
   const [nodeModal, setNodeModal] = useState<{ editingId: string | null } | null>(null);
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
   const [exportTarget, setExportTarget] = useState<NodeExportTarget | null>(null);
   const [legacyImportOpen, setLegacyImportOpen] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -2492,6 +3328,8 @@ export default function App() {
   const [reviewPreview, setReviewPreview] = useState<{ title: string; manifest: ReviewManifest } | null>(null);
   // 风险说明弹窗：renderer-only UI 状态（点击任务卡按钮区的风险图标打开）。
   const [riskCard, setRiskCard] = useState<ScenarioTaskCard | null>(null);
+  // 任务卡全屏弹窗：只存任务卡 key，卡片数据从当前 scenarioGroups 实时派生。
+  const [fullscreenCardKey, setFullscreenCardKey] = useState<string | null>(null);
   // 对比配置区收起/展开：renderer-only UI 状态，收起后把垂直空间让给任务卡查看 SQL。
   const [compareCollapsed, setCompareCollapsed] = useState(false);
   // 左侧节点库收起/展开：renderer-only UI 状态，收起后把横向空间让给主区域。
@@ -2547,6 +3385,19 @@ export default function App() {
     () => buildScenarioTaskCards(effectiveItems, comparedScenarios, boardScenarioIds),
     [effectiveItems, comparedScenarios, boardScenarioIds],
   );
+  const fullscreenCard = useMemo(() => {
+    if (!fullscreenCardKey) return null;
+    for (const g of scenarioGroups) {
+      const found = g.cards.find((c) => c.key === fullscreenCardKey);
+      if (found) return found;
+    }
+    return null;
+  }, [fullscreenCardKey, scenarioGroups]);
+  useEffect(() => {
+    if (fullscreenCardKey && !fullscreenCard) setFullscreenCardKey(null);
+  }, [fullscreenCardKey, fullscreenCard]);
+  const groupA = resolveNodeGroup(nodes.find((n) => n.id === slotA)?.group, nodeGroups);
+  const groupB = resolveNodeGroup(nodes.find((n) => n.id === slotB)?.group, nodeGroups);
   const scenarioSelectionChanged = useMemo(() => {
     if (resultSource == null) return false;
     if (selectedScenarioIds.length !== comparedScenarioIds.length) return true;
@@ -2817,7 +3668,9 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">S</div>
+        <div className="brand">
+          <GitCompareArrows size={18} aria-hidden="true" />
+        </div>
         <div className="title">
           SqlDiff 桌面版 <span className="subtitle">离线可用 · 只读对比不执行</span>
         </div>
@@ -2829,6 +3682,7 @@ export default function App() {
             onClick={() => setPreflightHistoryOpen(true)}
             title="查看历次 Preflight 报告，对比 verdict 变化 + issues 新增 / 消失 / 等级变化（同库任意两次）"
           >
+            <History size={13} aria-hidden="true" />
             Preflight 历史
           </button>
           <span>
@@ -2840,6 +3694,7 @@ export default function App() {
       <main className={leftCollapsed ? 'layout left-collapsed' : 'layout'}>
         <NodeLibrary
           nodes={nodes}
+          groups={nodeGroups}
           history={history}
           leftTab={leftTab}
           keyword={nodeKeyword}
@@ -2852,6 +3707,7 @@ export default function App() {
           onToggleStar={toggleStar}
           onRestoreHistory={restoreHistory}
           onNewNode={() => setNodeModal({ editingId: null })}
+          onOpenGroups={() => setGroupModalOpen(true)}
           onEditNode={(id) => setNodeModal({ editingId: id })}
           onRemoveNode={handleRemoveNode}
           onTestNode={handleTestNode}
@@ -2865,6 +3721,7 @@ export default function App() {
         <section className="pane-center">
           <CompareSlots
             nodes={nodes}
+            groups={nodeGroups}
             slotA={slotA}
             slotB={slotB}
             scenarios={scenarios}
@@ -2999,6 +3856,8 @@ export default function App() {
               overrides={suggestedSqlOverrides}
               aName={aliasOf(slotA)}
               bName={aliasOf(slotB)}
+              aGroup={groupA}
+              bGroup={groupB}
               onReview={(card) => void handleOpenReview(card)}
               onRunPreflight={handleRunPreflightCard}
               onExportPreflight={(report) => void handleExportPreflight(report)}
@@ -3007,6 +3866,7 @@ export default function App() {
               notice={taskBoardNotice}
               onShowRisk={(card) => setRiskCard(card)}
               onToast={setToast}
+              onFullscreen={(card) => setFullscreenCardKey(card.key)}
             />
           )}
         </section>
@@ -3018,7 +3878,7 @@ export default function App() {
           title={leftCollapsed ? '展开节点库' : '收起节点库'}
           onClick={() => setLeftCollapsed((v) => !v)}
         >
-          <span className="left-panel-toggle-chevron">‹</span>
+          <ChevronLeft size={14} className="left-panel-toggle-chevron" aria-hidden="true" />
         </button>
       </main>
 
@@ -3063,9 +3923,21 @@ export default function App() {
           onExported={handleExported}
         />
       )}
+      {groupModalOpen && (
+        <NodeGroupModal
+          groups={nodeGroups}
+          nodes={nodes}
+          onClose={() => setGroupModalOpen(false)}
+          onSaveGroup={saveNodeGroup}
+          onRemoveGroup={removeNodeGroup}
+          onImportGroups={importNodeGroups}
+          onToast={setToast}
+        />
+      )}
       {nodeModal && (
         <NodeModal
           editing={nodeModal.editingId ? (nodes.find((n) => n.id === nodeModal.editingId) ?? null) : null}
+          groups={nodeGroups}
           onClose={() => setNodeModal(null)}
           onSaved={(msg) => {
             setNodeModal(null);
@@ -3106,6 +3978,36 @@ export default function App() {
           manifest={reviewPreview.manifest}
           onClose={() => setReviewPreview(null)}
           onExport={() => void handleExportReview()}
+        />
+      )}
+      {fullscreenCard && (
+        <TaskCardFullscreenModal
+          card={fullscreenCard}
+          aName={aliasOf(slotA)}
+          bName={aliasOf(slotB)}
+          aGroup={groupA}
+          bGroup={groupB}
+          resultSource={resultSource}
+          lastCompareRequest={lastCompareRequest}
+          comparing={comparing}
+          preflightReport={preflightResults[fullscreenCard.key]}
+          preflightRunning={preflightRunningKey === fullscreenCard.key}
+          preflightDisabledReason={cardPreflightDisabledReason(
+            fullscreenCard,
+            resultSource,
+            lastCompareRequest,
+            comparing,
+            preflightRunningKey,
+          )}
+          overrides={suggestedSqlOverrides}
+          onClose={() => setFullscreenCardKey(null)}
+          onReview={(card) => void handleOpenReview(card)}
+          onShowRisk={(card) => setRiskCard(card)}
+          onRunPreflight={handleRunPreflightCard}
+          onExportPreflight={(report) => void handleExportPreflight(report)}
+          onApplySuggestion={handleApplySuggestion}
+          onRevertSuggestion={handleRevertSuggestion}
+          onToast={setToast}
         />
       )}
       {riskCard && <RiskModal card={riskCard} onClose={() => setRiskCard(null)} />}

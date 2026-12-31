@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Quality gate commands, renderer tests, CDP checks and review checklist"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "Verify nodeGroups persistence, localStorage boundary and store actions match spec"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "Verify modal/task card/component conventions and accessibility baseline"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "Verify shared contracts and runtime validation"}
+{"file": ".trellis/spec/frontend/directory-structure.md", "reason": "Verify no Node-only imports leak into renderer and module placement is correct"}
+{"file": ".trellis/spec/backend/index.md", "reason": "Verify ExportJSON compatibility and no secret persistence changes"}

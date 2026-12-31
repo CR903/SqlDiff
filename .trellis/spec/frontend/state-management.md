@@ -7,16 +7,26 @@
 | State category | Current location and examples |
 |---|---|
 | Durable main-process data | `nodes`, `history`, refreshed by `refreshNodes` and `refreshHistory` |
-| Cross-component workflow | `slotA`, `slotB`, `scenarios`, `selectedScenarioIds`, `comparedScenarioIds` / `comparedScenarios`（上次对比时的场景勾选与规则快照）, `tableFilter`, `dataPairs`, `dataStatus`, comparison options |
+| Cross-component workflow | `slotA`, `slotB`, `nodeGroups`（节点分组定义：id/name/color，renderer 持久化）, `scenarios`, `selectedScenarioIds`, `comparedScenarioIds` / `comparedScenarios`（上次对比时的场景勾选与规则快照）, `tableFilter`, `dataPairs`, `dataStatus`, comparison options |
 | Result and view state | `items`, `stats`, `comparing`, progress, toast |
-| Renderer-only UI state | `nodeModal`, `exportTarget`, `scenarioModalOpen`, `reviewPreview`, `riskCard`（风险说明弹窗）, `compareCollapsed`（对比配置区收起/展开）, `leftCollapsed`（左侧节点库收起/展开）, `testingId`, per-card latency, `coverageOpen`, `visibilityOpen`, `preflightHistoryOpen`, `suggestedSqlOverrides` live in `App`; form strings live in `NodeModal` / `ScenarioModal`; add-row table drafts live in `DataSection` |
+| Renderer-only UI state | `nodeModal`, `groupModalOpen`, `fullscreenCardKey`（任务卡全屏目标 key）, `exportTarget`, `scenarioModalOpen`, `reviewPreview`, `riskCard`（风险说明弹窗）, `compareCollapsed`（对比配置区收起/展开）, `leftCollapsed`（左侧节点库收起/展开）, `testingId`, per-card latency, `coverageOpen`, `visibilityOpen`, `preflightHistoryOpen`, `suggestedSqlOverrides` live in `App`; form strings live in `NodeModal` / `ScenarioModal`; add-row table drafts live in `DataSection` |
 | Result-integrity state | `resultSource`, `coverage`, `visibility`, `resultError` describe the cross-pane result and live in the store |
 | Preflight result state | `preflightResults` (`Record<cardKey, PreflightReport>`) and `preflightRunningKey` describe per-card derived artifacts of the current comparison and live in the store; see `Preflight Panel State` |
 | Derived state | `visibleNodes(...)`, `needsData`, `effectiveItems` (`items` + `suggestedSqlOverrides`), `scenarioGroups` from `buildScenarioTaskCards`, and highlighted preview HTML |
 
 Do not promote modal fields, input drafts, or memo results into Zustand. Promote a value only when multiple regions need the same workflow state or it must survive component replacement.
 
-Node visibility is computed by `visibleNodes`, not stored twice. The `fav` tab includes a pinned node or any node with `useCount > 0`, then sorts by use count; do not reintroduce a minimum-frequency threshold that hides newly used nodes. The `all` tab must show a new node immediately.
+Node visibility is computed by `visibleNodes`, not stored twice. The `fav` tab includes a pinned node or any node with `useCount > 0`, then sorts by use count; do not reintroduce a minimum-frequency threshold that hides newly used nodes. The `all` tab must show a new node immediately. Non-history tabs then render buckets from `groupFilteredNodes(list, nodeGroups)` in group-definition order; empty groups are omitted.
+
+## Node Groups
+
+- Source of truth for node group semantics is `src-core/node-groups.ts` (pure, shared): `NodeGroup { id, name, color }`, default group (`id: 'default'`, name fixed `默认分组`), 8-color palette, color normalization, stored/export parsing, reconcile/merge/upsert/remove helpers. `NodeMeta.group` continues to store the group **name** for compatibility with old `nodes.json`, old export JSON, and DBeaver/DataGrip exports; an empty, unknown, or deleted group resolves to the default group via `resolveNodeGroup`.
+- Persistence uses renderer localStorage only: `sqldiff.nodeGroups.v1` (`{version:1, groups}`), try/catch; corrupted/absent config falls back to default group plus groups reconciled from current nodes' non-empty `group` names. Initial module load persists the normalized group list immediately so group ids stay stable across reloads (needed for collapse state). `refreshNodes` reconciles newly discovered node group names and persists. Never store nodes or secrets in this key.
+- Group collapse is renderer-only UI state in `NodeLibrary` (`Set<string>` of group ids, persisted to `sqldiff.collapsedNodeGroups.v1` as `{version:1, ids}` via `parseCollapsedGroupIds` / `serializeCollapsedGroupIds`). Collapsing hides only the group's node cards; the header (color, name, count, chevron) remains visible and keyboard/`aria-expanded` toggles work.
+- `saveNodeGroup` validates unique names/colors; renaming patches every affected node's `group` through `nodes.update` before persisting the group config (preview mode updates local nodes only), and returns an error without state change on failure. `removeNodeGroup` refuses the default group, clears affected nodes' `group` through `nodes.update`, then removes the definition so reconcile cannot resurrect it. `importNodeGroups` merges by name (same name updates color, new names append, id conflicts regenerate).
+- Node JSON export (`exportDoc`) attaches the current `nodeGroups` to `ExportJSON.groups` while keeping `version: 1`; `importDoc` validates `doc.groups` before calling main IPC, merges groups on success, and tolerates old files without `groups`. Group-only import/export uses `{ kind:'sqldiff-node-groups', version:1, exportedAt, groups }` with strict parsing in the modal; invalid files must not mutate current config.
+- Group colors are validated through `normalizeGroupColor` before being written to CSS variables (`--group-color`, `--a-group-color`, `--b-group-color`); they appear on node rows/group folders, A/B slots, and task-card A→B direction hints.
+- Node library layout mirrors the reference screenshot: group header has rotating chevron + open/closed folder icon + name + `visible/total` count; node rows are compact with database icon, alias, and status dot (green tested-ok / amber slow / gray untested). Hover/focus reveals action buttons (star/test/edit/delete), keeps the left border in the group color at rest and draws the remaining border progressively via an SVG rounded-rect stroke (`pathLength=100`, dashoffset 100→0, clockwise: top → right → bottom → left, visually closing at the bottom-left where it joins the persistent colored left border), and opens a portaled `NodeInfoPopover` with connection details (name, URL, host, port, user, database, MySQL, group, SSH, latency, tags, use count; never secrets). Collapse still persists under `sqldiff.collapsedNodeGroups.v1`.
 
 ## Scenario Configuration and Comparison Scope
 
@@ -43,7 +53,7 @@ There is no cache library. Refresh behavior is explicit:
 - `runCompare` owns request state, progress subscription, result replacement, and history refresh;
 - `cancelCompare` sends the main-process abort request.
 
-Renderer localStorage holds only `sqldiff.lastCombo`, `sqldiff.scenarios.v1`, and `sqldiff.selectedScenarios.v1`. Secrets, nodes, history, and diff results are never stored in localStorage.
+Renderer localStorage holds only `sqldiff.lastCombo`, `sqldiff.scenarios.v1`, `sqldiff.selectedScenarios.v1`, `sqldiff.nodeGroups.v1`, and `sqldiff.collapsedNodeGroups.v1`. Secrets, nodes, history, and diff results are never stored in localStorage.
 
 ## Task Card and Copy Invariant
 
@@ -51,6 +61,7 @@ Renderer localStorage holds only `sqldiff.lastCombo`, `sqldiff.scenarios.v1`, an
 - Each `TaskCard` renders `TASK_SQL_PAGE_SIZE = 30` SQL statements per page with `buildExportText` + `highlightSql`, loading the next page when `.task-sql-view` scrolls near the bottom (reset to page one when the card items change). Copy and export operate on the card's full item list (`buildExportText` sorted output), not the loaded preview. Copy is intercepted when the full text exceeds `CLIPBOARD_COPY_MAX_CHARS = 1_000_000` (via `exceedsClipboardLimit`): a confirm offers `.sql` export instead, and copy failure text points to export. DROP confirmation (via `window.confirm`) is required before copying when any item has `changeType === 'DROP'` (size interception happens first).
 - Review export builds a manifest from the card's effective items with `recountStats(cardItems)`, using the last real `CompareRequest` and global `coverage`/`visibility`; it never alters the manifest schema. The preview modal shows `manifestToMarkdown`; export writes JSON + Markdown through `saveTextFiles`.
 - Preflight runs on the original (non-overridden) items matched by the card rule; `PreflightSuggestions` applies overrides to `suggestedSqlOverrides` keyed by `DiffItem.id`.
+- Task-card fullscreen is a renderer-only view state (`fullscreenCardKey`): `App` resolves the current card from `scenarioGroups` every render (auto-closes if the card disappears after result/scenario changes) and renders `TaskCardFullscreenModal`, which reuses the same `TaskCard` with `expanded` props and the same handlers. Do not duplicate copy/export/review/risk/preflight logic in the modal; SQL paging remains 30 statements per scroll page.
 
 ## Preview and Failure State
 

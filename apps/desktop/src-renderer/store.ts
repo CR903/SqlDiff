@@ -9,6 +9,7 @@ import type {
   DiffItem,
   ExportJSON,
   HistoryEntry,
+  NodeGroup,
   NodeMeta,
   ResultSource,
   SecretBundle,
@@ -17,6 +18,19 @@ import type {
 import type { PreflightReport } from '../src-core/preflight-types';
 import { getSummary } from '../src-core/preflight';
 import { sanitizeIpcError } from '../src-core/ipc-error';
+import {
+  attachGroupsToExportDoc,
+  extractGroupsFromExportDoc,
+  isNodeInGroup,
+  mergeImportedNodeGroups,
+  parseStoredNodeGroups,
+  reconcileNodeGroups,
+  removeNodeGroup as removeNodeGroupFromConfig,
+  serializeStoredNodeGroups,
+  upsertNodeGroup,
+  type SaveNodeGroupInput,
+  type SaveNodeGroupResult,
+} from '../src-core/node-groups';
 import {
   defaultScenarios,
   duplicateScenario as duplicateScenarioOf,
@@ -57,6 +71,7 @@ export type SlotId = 'A' | 'B';
 const LAST_COMBO_KEY = 'sqldiff.lastCombo';
 const SCENARIOS_KEY = 'sqldiff.scenarios.v1';
 const SELECTED_SCENARIOS_KEY = 'sqldiff.selectedScenarios.v1';
+const NODE_GROUPS_KEY = 'sqldiff.nodeGroups.v1';
 
 function meta(
   id: string,
@@ -165,8 +180,27 @@ function writeStoredSelectedIds(ids: string[]): void {
   }
 }
 
+function readStoredNodeGroups(nodes: NodeMeta[]): NodeGroup[] {
+  try {
+    return parseStoredNodeGroups(localStorage.getItem(NODE_GROUPS_KEY), nodes);
+  } catch {
+    return parseStoredNodeGroups(null, nodes);
+  }
+}
+
+function writeStoredNodeGroups(groups: NodeGroup[]): void {
+  try {
+    localStorage.setItem(NODE_GROUPS_KEY, serializeStoredNodeGroups(groups));
+  } catch {
+    // 离线存储失败不阻塞。
+  }
+}
+
 const initialScenarios = readStoredScenarios();
 const initialSelectedScenarioIds = readStoredSelectedIds(initialScenarios);
+const initialNodeGroups = readStoredNodeGroups(seedNodes);
+// 首次启动（含预览模式）即持久化归一化分组，确保分组 id 跨刷新稳定（折叠状态按 id 记忆）。
+writeStoredNodeGroups(initialNodeGroups);
 
 /** 对比时的场景快照（避免对比后切场景/改规则，旧差异结果被立刻套到新场景上）。 */
 function snapshotScenarios(scenarios: Scenario[]): Scenario[] {
@@ -191,6 +225,8 @@ function tableStatusText(status: string): string {
 interface DesktopState {
   /** 节点库 */
   nodes: NodeMeta[];
+  /** 节点分组定义（renderer localStorage 持久化；含颜色，无秘密） */
+  nodeGroups: NodeGroup[];
   nodesLoading: boolean;
   /** 对比历史（新→旧，最多 20 条） */
   history: HistoryEntry[];
@@ -308,10 +344,17 @@ interface DesktopState {
   exportDbeaver: (ids: string[]) => Promise<DBeaverExportResult>;
   exportDatagrip: (ids: string[]) => Promise<DatagripExportResult>;
   importDoc: (doc: ExportJSON) => Promise<number>;
+  /** 新增/编辑分组；重命名会同步更新归属节点，失败不改动分组。 */
+  saveNodeGroup: (input: SaveNodeGroupInput) => Promise<SaveNodeGroupResult>;
+  /** 删除分组（默认分组拒绝）；其下节点清空 group 回落默认分组。 */
+  removeNodeGroup: (id: string) => Promise<boolean>;
+  /** 合并导入分组（同名更新颜色、新分组追加），返回合并后的分组列表。 */
+  importNodeGroups: (groups: NodeGroup[]) => NodeGroup[];
 }
 
 export const useDesktopStore = create<DesktopState>()((set, get) => ({
   nodes: seedNodes,
+  nodeGroups: initialNodeGroups,
   nodesLoading: false,
   history: [],
   leftTab: 'all',
@@ -555,7 +598,9 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     try {
       const nodes = await api.nodes.list();
       if (Array.isArray(nodes) && nodes.length > 0) {
-        set({ nodes });
+        const nodeGroups = reconcileNodeGroups(get().nodeGroups, nodes);
+        writeStoredNodeGroups(nodeGroups);
+        set({ nodes, nodeGroups });
         // 记忆上次组合：IPC 节点到位后恢复 A/B。
         const { slotA, slotB } = get();
         if (!slotA && !slotB) {
@@ -629,7 +674,8 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
   exportDoc: async () => {
     const api = getIpc();
     if (!api) throw new Error('当前为预览模式（无主进程），请在 Electron 中运行以导出节点');
-    return api.nodes.export();
+    const doc = await api.nodes.export();
+    return attachGroupsToExportDoc(doc, get().nodeGroups);
   },
 
   exportDbeaver: async (ids) => {
@@ -655,9 +701,89 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
   importDoc: async (doc) => {
     const api = getIpc();
     if (!api) throw new Error('当前为预览模式（无主进程），请在 Electron 中运行以导入节点');
+    // 先校验文件内分组配置，非法时在导入节点前失败，避免半导入。
+    const incomingGroups = extractGroupsFromExportDoc(doc);
     const r = await api.nodes.import(doc);
+    if (incomingGroups) {
+      const nodeGroups = reconcileNodeGroups(
+        mergeImportedNodeGroups(get().nodeGroups, incomingGroups),
+        get().nodes,
+      );
+      writeStoredNodeGroups(nodeGroups);
+      set({ nodeGroups });
+    }
     await get().refreshNodes();
     return r.imported;
+  },
+
+  saveNodeGroup: async (input) => {
+    const state = get();
+    const result = upsertNodeGroup(state.nodeGroups, input);
+    if (!result.ok || !result.renamedFrom) {
+      if (result.ok) {
+        writeStoredNodeGroups(result.groups);
+        set({ nodeGroups: result.groups });
+      }
+      return result;
+    }
+    // 重命名：先同步所有归属节点的 group 名称，全部成功后再落分组配置。
+    const affected = state.nodes.filter((n) => isNodeInGroup(n, { name: result.renamedFrom as string }));
+    const api = getIpc();
+    if (api && affected.length > 0) {
+      try {
+        await Promise.all(
+          affected.map((n) =>
+            api.nodes.update({ id: n.id, patch: { group: result.group.name } }),
+          ),
+        );
+      } catch (e) {
+        return { ok: false, error: `重命名分组失败：${sanitizeIpcError(e)}` };
+      }
+    }
+    const nextNodes = state.nodes.map((n) =>
+      isNodeInGroup(n, { name: result.renamedFrom as string })
+        ? { ...n, group: result.group.name }
+        : n,
+    );
+    writeStoredNodeGroups(result.groups);
+    set({ nodes: nextNodes, nodeGroups: result.groups });
+    return result;
+  },
+
+  removeNodeGroup: async (id) => {
+    const state = get();
+    const result = removeNodeGroupFromConfig(state.nodeGroups, id);
+    if (!result.ok) return false;
+    const affected = state.nodes.filter((n) => isNodeInGroup(n, result.removed));
+    const api = getIpc();
+    if (api && affected.length > 0) {
+      try {
+        await Promise.all(affected.map((n) => api.nodes.update({ id: n.id, patch: { group: '' } })));
+      } catch {
+        return false;
+      }
+    }
+    const affectedIds = new Set(affected.map((n) => n.id));
+    const nextNodes = state.nodes.map((n) => {
+      if (!affectedIds.has(n.id)) return n;
+      const { group: _group, ...rest } = n;
+      void _group;
+      return rest;
+    });
+    writeStoredNodeGroups(result.groups);
+    set({ nodes: nextNodes, nodeGroups: result.groups });
+    return true;
+  },
+
+  importNodeGroups: (groups) => {
+    const state = get();
+    const merged = reconcileNodeGroups(
+      mergeImportedNodeGroups(state.nodeGroups, groups),
+      state.nodes,
+    );
+    writeStoredNodeGroups(merged);
+    set({ nodeGroups: merged });
+    return merged;
   },
 
   runCompare: async () => {
