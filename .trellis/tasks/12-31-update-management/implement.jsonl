@@ -1,0 +1,8 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "renderer/组件/状态规范与检查清单"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "UpdateSettingsPanel / UpdateDialog 组件、aria、样式 token"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "update 状态与订阅清理、偏好放主进程不混入同步"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "更新 UI 的 smoke/测试与未覆盖项记录"}
+{"file": ".trellis/spec/backend/index.md", "reason": "新增 update.* IPC、模块与 preload/main/契约同步"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "src-main/update-manager.ts 与 src-core/release.ts 放置及测试"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "更新检查/下载失败的可读错误与降级策略"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "打包/发布配置与 electron-updater 依赖注意事项"}

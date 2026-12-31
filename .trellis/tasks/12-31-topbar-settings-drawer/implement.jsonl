@@ -1,0 +1,8 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端组件/状态/样式规范与检查清单"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件拆分、图标、aria、样式 token、弹窗/抽屉交互基线"}
+{"file": ".trellis/spec/frontend/directory-structure.md", "reason": "新增 topbar.tsx / settings-drawer.tsx 组件文件规则"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "App 本地 UI state（settingsOpen/settingsSection）边界与既有 NodeLibrary props 调整"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "交互 smoke/CDP 验证与 Vitest 纯逻辑测试"}
+{"file": ".trellis/spec/backend/index.md", "reason": "新增 app.openExternal IPC 的 preload/main/contract 同步与安全"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "src-main 新增 external-link 模块与测试位置"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "IPC 错误处理与白名单拒绝行为"}

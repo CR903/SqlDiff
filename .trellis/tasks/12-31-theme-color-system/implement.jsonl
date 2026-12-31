@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端样式/组件/状态与检查清单"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "styles.css 唯一生产样式、token 化与既有布局/动画不得回归"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "新增 sqldiff.appearance.v1 localStorage key 与 appearance Zustand 状态"}
+{"file": ".trellis/spec/frontend/directory-structure.md", "reason": "新增 appearance.ts 模块放置与命名"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "纯逻辑 Vitest 测试 + 截图/CDP smoke 要求"}

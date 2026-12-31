@@ -1,0 +1,10 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "所有子任务的前端开发/检查清单（浏览器安全、IPC 变更同步、样式与测试门禁）"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "顶部栏/设置抽屉/菜单/更新弹窗组件与可访问性、图标、样式 token 约定"}
+{"file": ".trellis/spec/frontend/directory-structure.md", "reason": "新增 renderer 文件放置与命名规则"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "Zustand 状态划分、localStorage 边界、同步状态与合并结果应用"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Vitest 纯逻辑测试、截图/CDP smoke、真实与 demo 区分等质量要求"}
+{"file": ".trellis/spec/backend/index.md", "reason": "主进程模块边界、IPC 契约同步更新、质量门禁"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "新增 src-main 模块（secure-store/sync-*/update-manager）与测试位置"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "IPC 失败返回可读中文错误、不泄露敏感信息"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "打包/发布与主进程测试约定"}
+{"file": "docs/roadmap.md", "reason": "本次父任务维护的后续功能开发清单与依赖关系"}

@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "检查深浅主题回归、交互 smoke、测试覆盖与未覆盖项记录"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "检查 appearance/同步/更新状态边界与 localStorage 规则"}
+{"file": ".trellis/spec/backend/index.md", "reason": "检查 IPC/preload/contract 与安全边界更新完整性"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "检查同步/更新错误文案与敏感信息脱敏"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "检查组件/可访问性/图标/lucide 与样式 token 约定"}

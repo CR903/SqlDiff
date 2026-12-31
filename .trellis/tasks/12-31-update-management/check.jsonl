@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "检查更新 UI 两主题 smoke、未覆盖平台项如实记录、测试门禁"}
+{"file": ".trellis/spec/backend/index.md", "reason": "检查 update.* 契约、preload/main 同步、安全下载 host 白名单"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "检查 updater 抛错降级、网络/限流/资产缺失错误可读且不阻塞"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "检查 electron-builder publish 配置、workflow 与打包产物命名匹配"}

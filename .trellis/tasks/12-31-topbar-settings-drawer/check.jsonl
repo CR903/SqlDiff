@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "检查顶部栏/抽屉两主题截图与交互冒烟、关键既有功能回归"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "检查菜单/抽屉可访问性、图标语义、样式 token 与窄宽度行为"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "检查不把本地 UI 状态误放进全局业务状态、节点库 props 清理完整"}
+{"file": ".trellis/spec/backend/index.md", "reason": "检查 openExternal 白名单契约与 preload/main 同步更新"}

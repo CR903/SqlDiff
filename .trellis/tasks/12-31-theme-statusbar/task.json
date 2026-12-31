@@ -1,0 +1,31 @@
+{
+  "id": "theme-statusbar",
+  "name": "theme-statusbar",
+  "title": "浅色/深色主题切换与状态栏重构",
+  "description": "增加浅色/深色两套主题与跟随系统切换；重构顶部/状态栏：左侧常用入口（分组、新增、导入、导出下拉），右侧检查更新、主题切换、GitHub、设置（主题/配色/配置同步/更新管理/关于）；输出分期功能开发清单。",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "smarterlab",
+  "assignee": "smarterlab",
+  "createdAt": "2026-12-31",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-31-theme-color-system",
+    "12-31-topbar-settings-drawer",
+    "12-31-config-sync-gist",
+    "12-31-update-management"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

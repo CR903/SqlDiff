@@ -1,0 +1,8 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "renderer 组件/状态/样式与检查清单"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "同步状态/动作、应用合并结果不触发循环、localStorage 只存允许配置"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "秘密不得进入 localStorage/日志/任务产物；测试与安全验证"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "SyncSettingsPanel 组件模式/样式 token/无障碍基线"}
+{"file": ".trellis/spec/backend/index.md", "reason": "新增 sync.* IPC、文件位置、preload/main/契约同步"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "src-main 新增 secure-store/sync-* 模块与测试目录"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "GitHub/网络/解密错误映射与敏感信息脱敏"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "主进程测试注入 fake、安全边界与验证要求"}

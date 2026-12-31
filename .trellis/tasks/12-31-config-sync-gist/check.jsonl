@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "检查 token/口令/秘密不入 localStorage/日志/IPC 返回；测试与 smoke 证据"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "检查同步合并结果的应用路径、自动同步调度、不污染既有本地配置"}
+{"file": ".trellis/spec/backend/index.md", "reason": "检查 sync.* 契约、错误脱敏、模块边界"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "检查 401/403/404/网络/坏数据/错口令的中文可读错误与降级"}
