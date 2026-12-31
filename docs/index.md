@@ -8,6 +8,7 @@
 
 | 日期 | 任务 | 一句话 |
 |---|---|---|
+| 2026-12-31 | [taskboard-layout-scroll](./daily/2026-12-31_taskboard-layout-scroll.md) | 任务板改单一横向轨道：多场景不再上下堆叠而是横向追加任务卡；任务卡撑满内容区高度、SQL 预览自适应；统一深色滚动条样式；943 项全绿 + 无头布局 smoke |
 | 2026-12-31 | [scenario-taskboard](./daily/2026-12-31_scenario-taskboard.md) | 结构筛选重构为可配置场景任务板：场景驱动对比范围，每规则一卡横向滚动，按卡复制/导出/审查/Preflight；移除右栏与旧差异表，修复左栏横向溢出；941 项全绿 + 浏览器/Electron smoke |
 
 ## 2026-10

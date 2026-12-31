@@ -1126,57 +1126,59 @@ function ScenarioTaskBoard({
           <div className="empty">所选场景暂无规则 — 点「管理场景」添加规则后再对比 🍃</div>
         </div>
       )}
-      {groups.map((group) => (
-        <section className="task-group" key={group.scenario.id} aria-label={`场景 ${group.scenario.name}`}>
-          <div className="task-group-head">
-            <h3>{group.scenario.name}</h3>
-            <span className="hint">{group.cards.length} 条规则</span>
-          </div>
-          <div className="task-cards">
-            {group.cards.map((card) => {
-              const hasTableDdl = card.items.some((it) => it.objectType === 'table');
-              let preflightDisabledReason: string | null = null;
-              if (resultSource !== 'real') {
-                preflightDisabledReason = 'demo 结果不可运行 Preflight';
-              } else if (lastCompareRequest == null) {
-                preflightDisabledReason = '请先完成一次真实比较';
-              } else if (comparing) {
-                preflightDisabledReason = '对比中不可运行 Preflight';
-              } else if (preflightRunningKey != null) {
-                preflightDisabledReason = 'Preflight 运行中…';
-              } else if (!hasTableDdl) {
-                preflightDisabledReason = 'Preflight 仅支持表级 DDL';
-              }
-              const report = preflightResults[card.key];
-              return (
-                <TaskCard
-                  key={card.key}
-                  card={card}
-                  aName={aName}
-                  bName={bName}
-                  canReview={canReview}
-                  preflightReport={report}
-                  preflightRunning={preflightRunningKey === card.key}
-                  preflightDisabledReason={preflightDisabledReason}
-                  overrides={overrides}
-                  onReview={onReview}
-                  onShowRisk={onShowRisk}
-                  onRunPreflight={onRunPreflight}
-                  onExportPreflight={onExportPreflight}
-                  onApplySuggestion={onApplySuggestion}
-                  onRevertSuggestion={onRevertSuggestion}
-                  onToast={onToast}
-                />
-              );
-            })}
-            {group.cards.length === 0 && (
-              <div className="card task-card-empty">
-                <div className="empty">该场景暂无规则 — 点「管理场景」添加规则</div>
-              </div>
-            )}
-          </div>
-        </section>
-      ))}
+      <div className="task-board-track" role="region" aria-label="场景任务卡">
+        {groups.map((group) => (
+          <section className="task-group" key={group.scenario.id} aria-label={`场景 ${group.scenario.name}`}>
+            <div className="task-group-head">
+              <h3>{group.scenario.name}</h3>
+              <span className="hint">{group.cards.length} 条规则</span>
+            </div>
+            <div className="task-cards">
+              {group.cards.map((card) => {
+                const hasTableDdl = card.items.some((it) => it.objectType === 'table');
+                let preflightDisabledReason: string | null = null;
+                if (resultSource !== 'real') {
+                  preflightDisabledReason = 'demo 结果不可运行 Preflight';
+                } else if (lastCompareRequest == null) {
+                  preflightDisabledReason = '请先完成一次真实比较';
+                } else if (comparing) {
+                  preflightDisabledReason = '对比中不可运行 Preflight';
+                } else if (preflightRunningKey != null) {
+                  preflightDisabledReason = 'Preflight 运行中…';
+                } else if (!hasTableDdl) {
+                  preflightDisabledReason = 'Preflight 仅支持表级 DDL';
+                }
+                const report = preflightResults[card.key];
+                return (
+                  <TaskCard
+                    key={card.key}
+                    card={card}
+                    aName={aName}
+                    bName={bName}
+                    canReview={canReview}
+                    preflightReport={report}
+                    preflightRunning={preflightRunningKey === card.key}
+                    preflightDisabledReason={preflightDisabledReason}
+                    overrides={overrides}
+                    onReview={onReview}
+                    onShowRisk={onShowRisk}
+                    onRunPreflight={onRunPreflight}
+                    onExportPreflight={onExportPreflight}
+                    onApplySuggestion={onApplySuggestion}
+                    onRevertSuggestion={onRevertSuggestion}
+                    onToast={onToast}
+                  />
+                );
+              })}
+              {group.cards.length === 0 && (
+                <div className="card task-card-empty">
+                  <div className="empty">该场景暂无规则 — 点「管理场景」添加规则</div>
+                </div>
+              )}
+            </div>
+          </section>
+        ))}
+      </div>
     </div>
   );
 }
@@ -2379,6 +2381,8 @@ export default function App() {
   const [riskCard, setRiskCard] = useState<ScenarioTaskCard | null>(null);
   // 对比配置区收起/展开：renderer-only UI 状态，收起后把垂直空间让给任务卡查看 SQL。
   const [compareCollapsed, setCompareCollapsed] = useState(false);
+  // 左侧节点库收起/展开：renderer-only UI 状态，收起后把横向空间让给主区域。
+  const [leftCollapsed, setLeftCollapsed] = useState(false);
   // SQL 联动：已应用的加速改写（diffItemId → 改写后 SQL；空 = 默认不改交付物，可撤销）。
   const [suggestedSqlOverrides, setSuggestedSqlOverrides] = useState<Record<string, string>>({});
 
@@ -2722,7 +2726,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="layout">
+      <main className={leftCollapsed ? 'layout left-collapsed' : 'layout'}>
         <NodeLibrary
           nodes={nodes}
           history={history}
@@ -2900,6 +2904,16 @@ export default function App() {
             />
           )}
         </section>
+        <button
+          type="button"
+          className={leftCollapsed ? 'left-panel-toggle collapsed' : 'left-panel-toggle'}
+          aria-expanded={!leftCollapsed}
+          aria-label={leftCollapsed ? '展开节点库' : '收起节点库'}
+          title={leftCollapsed ? '展开节点库' : '收起节点库'}
+          onClick={() => setLeftCollapsed((v) => !v)}
+        >
+          <span className="left-panel-toggle-chevron">‹</span>
+        </button>
       </main>
 
       {/*

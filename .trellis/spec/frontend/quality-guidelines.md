@@ -35,7 +35,7 @@ Add a focused renderer test for filter, formatting, storage parsing, or state-in
 ## Styling and Desktop Constraints
 
 - Production classes belong in `src-renderer/styles.css`; follow the existing dark palette and semantic class names. Avoid introducing a second styling system.
-- The app targets a desktop window with a minimum size in `createWindow`; the two-column grid (`280px minmax(0, 1fr)`) with horizontally scrolling task-card rows inside scenario groups is intentional. Mobile responsiveness is not a current release criterion.
+- The app targets a desktop window with a minimum size in `createWindow`; the two-column grid (`280px minmax(0, 1fr)`) with a single horizontally scrolling task-board track (scenario groups and cards appended sideways, cards filling the content-area height) is intentional. Mobile responsiveness is not a current release criterion.
 - Preserve busy/disabled states for compare, node testing, saving, and table-list loading. Progress must remain visible during comparison.
 
 ## Accessibility Reality
