@@ -431,6 +431,7 @@ function CompareSlots({
   progress,
   progressPct,
   lastComboText,
+  collapsed,
   onDropNode,
   onSelect,
   onSwap,
@@ -440,6 +441,7 @@ function CompareSlots({
   onTableFilter,
   onRun,
   onCancel,
+  onToggleCollapsed,
 }: {
   nodes: NodeMeta[];
   slotA: string | null;
@@ -451,6 +453,7 @@ function CompareSlots({
   progress: string;
   progressPct: number;
   lastComboText: string;
+  collapsed: boolean;
   onDropNode: (which: SlotId, id: string) => void;
   onSelect: (which: SlotId, id: string | null) => void;
   onSwap: () => void;
@@ -460,89 +463,112 @@ function CompareSlots({
   onTableFilter: (v: string) => void;
   onRun: () => void;
   onCancel: () => void;
+  onToggleCollapsed: () => void;
 }) {
   const selectedScenarios = scenarios.filter((s) => selectedScenarioIds.includes(s.id));
   const hasRunnableRules = selectedScenarios.some((s) => s.rules.length > 0);
   const canRun = !comparing && !!slotA && !!slotB && hasRunnableRules;
+  const aliasA = nodes.find((n) => n.id === slotA)?.alias ?? '未选 A';
+  const aliasB = nodes.find((n) => n.id === slotB)?.alias ?? '未选 B';
   return (
-    <div className="card">
-      <div className="slots">
-        <Slot which="A" nodeId={slotA} nodes={nodes} onDropNode={onDropNode} onSelect={onSelect} />
-        <div className="slot-actions">
-          <button className="btn" title="交换 A/B（替代老 --reverse）" onClick={onSwap}>
-            ⇄ 交换
-          </button>
-          <button className="btn btn-ghost" onClick={onClear}>
-            清空
-          </button>
-        </div>
-        <Slot which="B" nodeId={slotB} nodes={nodes} onDropNode={onDropNode} onSelect={onSelect} />
-      </div>
-      <div className="scenario-pick-row">
-        <div className="scenario-pick-head">
-          <span className="scenario-pick-title">对比场景</span>
-          <span className="hint">
-            已选 {selectedScenarioIds.length} / {scenarios.length} · 场景自动决定对比范围
-          </span>
-          <button className="link-btn" onClick={onManageScenarios} title="新增 / 编辑 / 复制 / 删除场景规则">
-            管理场景
-          </button>
-        </div>
-        <div className="scenario-chips" role="group" aria-label="对比场景选择">
-          {scenarios.map((s) => {
-            const active = selectedScenarioIds.includes(s.id);
-            const summary = scenarioSummary(s);
-            return (
-              <label
-                key={s.id}
-                className={active ? 'scenario-chip active' : 'scenario-chip'}
-                title={summary ? `规则：${summary}` : '该场景暂无规则，不参与对比'}
-              >
-                <input
-                  type="checkbox"
-                  checked={active}
-                  onChange={() => onToggleScenario(s.id)}
-                />
-                <span>{s.name}</span>
-                <span className="scenario-chip-count">{s.rules.length} 规则</span>
-              </label>
-            );
-          })}
-          {scenarios.length === 0 && (
-            <span className="hint">暂无场景，请点「管理场景」新增或恢复默认场景</span>
+    <div className={collapsed ? 'card compare-card collapsed' : 'card compare-card'}>
+      <div className="compare-body">
+        <div className="compare-body-inner">
+          <div className="slots">
+            <Slot which="A" nodeId={slotA} nodes={nodes} onDropNode={onDropNode} onSelect={onSelect} />
+            <div className="slot-actions">
+              <button className="btn" title="交换 A/B（替代老 --reverse）" onClick={onSwap}>
+                ⇄ 交换
+              </button>
+              <button className="btn btn-ghost" onClick={onClear}>
+                清空
+              </button>
+            </div>
+            <Slot which="B" nodeId={slotB} nodes={nodes} onDropNode={onDropNode} onSelect={onSelect} />
+          </div>
+          <div className="scenario-pick-row">
+            <div className="scenario-pick-head">
+              <span className="scenario-pick-title">对比场景</span>
+              <span className="hint">
+                已选 {selectedScenarioIds.length} / {scenarios.length} · 场景自动决定对比范围
+              </span>
+              <button className="link-btn" onClick={onManageScenarios} title="新增 / 编辑 / 复制 / 删除场景规则">
+                管理场景
+              </button>
+            </div>
+            <div className="scenario-chips" role="group" aria-label="对比场景选择">
+              {scenarios.map((s) => {
+                const active = selectedScenarioIds.includes(s.id);
+                const summary = scenarioSummary(s);
+                return (
+                  <label
+                    key={s.id}
+                    className={active ? 'scenario-chip active' : 'scenario-chip'}
+                    title={summary ? `规则：${summary}` : '该场景暂无规则，不参与对比'}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={active}
+                      onChange={() => onToggleScenario(s.id)}
+                    />
+                    <span>{s.name}</span>
+                    <span className="scenario-chip-count">{s.rules.length} 规则</span>
+                  </label>
+                );
+              })}
+              {scenarios.length === 0 && (
+                <span className="hint">暂无场景，请点「管理场景」新增或恢复默认场景</span>
+              )}
+            </div>
+          </div>
+          <div className="scope-row">
+            <input
+              className="table-filter"
+              placeholder="表搜索过滤…"
+              title="表名子串过滤（只作用于表），对比时传给 compare.run"
+              value={tableFilter}
+              onChange={(e) => onTableFilter(e.target.value)}
+            />
+            <button className="btn btn-primary" disabled={!canRun} onClick={onRun} title="快捷键 ⌘/Ctrl + Enter">
+              {comparing ? '对比中…' : '对比 ⚡'}
+            </button>
+            {comparing && (
+              <button className="btn btn-ghost" onClick={onCancel} title="中断数据拉取（结构对比不可中断）">
+                取消
+              </button>
+            )}
+          </div>
+          {comparing && (
+            <div className="progress" role="progressbar" aria-label="对比进度">
+              <div className="progress-fill" style={{ width: `${Math.max(4, progressPct)}%` }} />
+              <span className="progress-text">{progress || '对比中…'}</span>
+            </div>
           )}
+          <div className="compare-meta">
+            {lastComboText
+              ? `已记忆上次组合：${lastComboText}`
+              : selectedScenarios.length === 0
+                ? '请先勾选至少一个场景，再点击对比（⌘/Ctrl + Enter）'
+                : '拖入 A / B 后点击对比（⌘/Ctrl + Enter）'}
+          </div>
         </div>
       </div>
-      <div className="scope-row">
-        <input
-          className="table-filter"
-          placeholder="表搜索过滤…"
-          title="表名子串过滤（只作用于表），对比时传给 compare.run"
-          value={tableFilter}
-          onChange={(e) => onTableFilter(e.target.value)}
-        />
-        <button className="btn btn-primary" disabled={!canRun} onClick={onRun} title="快捷键 ⌘/Ctrl + Enter">
-          {comparing ? '对比中…' : '对比 ⚡'}
-        </button>
-        {comparing && (
-          <button className="btn btn-ghost" onClick={onCancel} title="中断数据拉取（结构对比不可中断）">
-            取消
-          </button>
-        )}
-      </div>
-      {comparing && (
-        <div className="progress" role="progressbar" aria-label="对比进度">
-          <div className="progress-fill" style={{ width: `${Math.max(4, progressPct)}%` }} />
-          <span className="progress-text">{progress || '对比中…'}</span>
+      {collapsed && (
+        <div className="compare-collapsed-summary" aria-live="polite">
+          <span className="mono">{aliasA} → {aliasB}</span>
+          <span className="hint">· 已选 {selectedScenarioIds.length}/{scenarios.length} 场景 · 对比配置已收起</span>
         </div>
       )}
-      <div className="compare-meta">
-        {lastComboText
-          ? `已记忆上次组合：${lastComboText}`
-          : selectedScenarios.length === 0
-            ? '请先勾选至少一个场景，再点击对比（⌘/Ctrl + Enter）'
-            : '拖入 A / B 后点击对比（⌘/Ctrl + Enter）'}
-      </div>
+      <button
+        type="button"
+        className={collapsed ? 'compare-toggle collapsed' : 'compare-toggle'}
+        aria-expanded={!collapsed}
+        aria-label={collapsed ? '展开对比配置' : '收起对比配置，扩大任务卡区域'}
+        title={collapsed ? '展开对比配置' : '收起对比配置，扩大任务卡区域查看 SQL'}
+        onClick={onToggleCollapsed}
+      >
+        <span className="compare-toggle-chevron" />
+      </button>
     </div>
   );
 }
@@ -2351,6 +2377,8 @@ export default function App() {
   const [reviewPreview, setReviewPreview] = useState<{ title: string; manifest: ReviewManifest } | null>(null);
   // 风险说明弹窗：renderer-only UI 状态（点击任务卡按钮区的风险图标打开）。
   const [riskCard, setRiskCard] = useState<ScenarioTaskCard | null>(null);
+  // 对比配置区收起/展开：renderer-only UI 状态，收起后把垂直空间让给任务卡查看 SQL。
+  const [compareCollapsed, setCompareCollapsed] = useState(false);
   // SQL 联动：已应用的加速改写（diffItemId → 改写后 SQL；空 = 默认不改交付物，可撤销）。
   const [suggestedSqlOverrides, setSuggestedSqlOverrides] = useState<Record<string, string>>({});
 
@@ -2731,6 +2759,7 @@ export default function App() {
             progress={progress}
             progressPct={progressPct}
             lastComboText={lastComboText}
+            collapsed={compareCollapsed}
             onDropNode={setSlot}
             onSelect={setSlot}
             onSwap={() => {
@@ -2743,8 +2772,9 @@ export default function App() {
             onTableFilter={setTableFilter}
             onRun={() => void runCompare()}
             onCancel={() => void cancelCompare()}
+            onToggleCollapsed={() => setCompareCollapsed((v) => !v)}
           />
-          {needsData && (
+          {needsData && !compareCollapsed && (
             <DataSection
               lists={dataLists}
               listsLoading={dataListsLoading}
