@@ -8,6 +8,7 @@
 
 | 日期 | 任务 | 一句话 |
 |---|---|---|
+| 2026-12-31 | [theme-color-system](./daily/2026-12-31_theme-color-system.md) | 深/浅/跟随系统主题与强调色系统：styles.css 全量颜色 token 化（深色基线零回归 + 浅灰白浅色）、src-core/renderer appearance（localStorage+首帧防闪+对比色）、Zustand 外观状态、+20 项单测与 77 项无头 smoke |
 | 2026-12-31 | [node-groups-colors-taskcard-fullscreen](./daily/2026-12-31_node-groups-colors-taskcard-fullscreen.md) | 节点库支持图片式分组/颜色（文件夹图标、折叠记忆、左边框常驻分组色 + hover 顺时针渐进描边对接左边框 + lucide 图标体系、操作与连接信息 Popover）与分组独立导入导出（随节点 JSON 携带）；A-B 槽/任务卡显示分组提醒；任务卡右上角全屏查看复用同一卡片；975 项全绿 + 无头 Chrome smoke |
 | 2026-12-31 | [taskboard-layout-scroll](./daily/2026-12-31_taskboard-layout-scroll.md) | 任务板改单一横向轨道：多场景不再上下堆叠而是横向追加任务卡；任务卡撑满内容区高度、SQL 预览自适应；统一深色滚动条样式；943 项全绿 + 无头布局 smoke |
 | 2026-12-31 | [scenario-taskboard](./daily/2026-12-31_scenario-taskboard.md) | 结构筛选重构为可配置场景任务板：场景驱动对比范围，每规则一卡横向滚动，按卡复制/导出/审查/Preflight；移除右栏与旧差异表，修复左栏横向溢出；941 项全绿 + 浏览器/Electron smoke |
