@@ -11,8 +11,9 @@ apps/desktop/
 │   ├── store.ts                       # single Zustand store and async actions
 │   ├── sql.ts                         # format/highlight/copy/download helpers
 │   ├── node-filter.ts                 # pure left-panel filtering
+│   ├── appearance.ts                  # theme/accent localStorage + DOM apply helpers
 │   ├── demo.ts                        # no-IPC comparison fixture
-│   ├── styles.css                     # global dark desktop styles
+│   ├── styles.css                     # global desktop styles with theme tokens
 │   └── vite-env.d.ts
 ├── tests/renderer/                    # *.test.ts for src-renderer
 ├── src-core/                          # domain logic/types shared with main（含 scenario.ts / node-groups.ts）
@@ -26,7 +27,8 @@ There is intentionally no `pages/`, `routes/`, `components/`, `hooks/`, or CSS-m
 - `main.tsx` owns only mounting and global stylesheet import. Keep startup side effects in `App` or store actions, not the React root bootstrap.
 - `App.tsx` is the current composition boundary. It selects shared state, derives the visible diff list, and passes data/callbacks to local components. A component that needs a large independent state machine may justify a new file, but no such split currently establishes a directory convention.
 - `store.ts` owns shared domain state and IPC side effects. Do not call `window.sqldiff` independently from several presentational components for the same resource; route refresh/mutation through store actions as `refreshNodes`, `refreshDataTables`, and `runCompare` do.
-- `node-filter.ts` and the pure highlighter/export helpers in `sql.ts` are renderer-local; `tests/renderer/sql.test.ts` directly tests `highlightSql` and `buildExportText`. Move logic to `src-core` when it must be shared by main and renderer, as with `compare-filter.ts` and `node-groups.ts`; `ipc-error.ts` is a pure renderer-facing helper kept browser-safe in `src-core`.
+- `src-core/appearance.ts` holds theme/accent pure logic (mode/accent normalization, storage parsing, theme resolution, WCAG contrast color) and `tests/core/appearance.test.ts` covers invalid values, short/case hex, contrast color, and corrupted storage. `src-renderer/appearance.ts` holds `APPEARANCE_KEY = 'sqldiff.appearance.v1'` and DOM apply helpers, covered by `tests/renderer/appearance.test.ts` (load/persist, store actions, DOM properties). Keep the `index.html` anti-flash inline script synchronized with `src-core/appearance.ts` when changing normalization or contrast rules.
+- `node-filter.ts` and the pure highlighter/export helpers in `sql.ts` are renderer-local; `tests/renderer/sql.test.ts` directly tests `highlightSql` and `buildExportText`. Move logic to `src-core` when it must be shared by main and renderer, as with `compare-filter.ts`, `node-groups.ts`, and `appearance.ts`; `ipc-error.ts` is a pure renderer-facing helper kept browser-safe in `src-core`.
 - `demo.ts` is preview/fallback data, not a mock server. It calls the real `compareRun` core with in-memory metadata.
 - `styles.css` contains global class names used by JSX. There is no CSS Modules or utility CSS framework in the production renderer. Monaco is installed as a dependency but is not imported; the current SQL view is the `<pre>` in `App.tsx`.
 - `apps/desktop-mock/index.html` is a layout/interaction reference only. Production behavior belongs in the TypeScript renderer; do not update the mock as a side effect of a product fix.

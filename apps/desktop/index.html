@@ -4,6 +4,63 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SqlDiff 桌面版</title>
+    <!--
+      首帧防闪：在样式与 React 加载前同步读取外观偏好并写入 <html>。
+      规则必须与 src-core/appearance.ts 保持一致（themeMode 归一、#rgb/#rrggbb 归一、
+      system 用 matchMedia 解析、pickAccentContrast 按 WCAG 相对亮度取更高对比文字色）。
+    -->
+    <script>
+      (function () {
+        try {
+          var root = document.documentElement;
+          var mode = 'system';
+          var accent = '#3b82f6';
+          var raw = localStorage.getItem('sqldiff.appearance.v1');
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              if (parsed.themeMode === 'dark' || parsed.themeMode === 'light' || parsed.themeMode === 'system') {
+                mode = parsed.themeMode;
+              } else if (typeof parsed.themeMode === 'string') {
+                var m = parsed.themeMode.trim().toLowerCase();
+                if (m === 'dark' || m === 'light' || m === 'system') mode = m;
+              }
+              if (typeof parsed.accent === 'string') {
+                var a = parsed.accent.trim().toLowerCase();
+                if (/^#[0-9a-f]{6}$/.test(a)) accent = a;
+                else if (/^#[0-9a-f]{3}$/.test(a)) {
+                  accent = '#' + a[1] + a[1] + a[2] + a[2] + a[3] + a[3];
+                }
+              }
+            }
+          }
+          var prefersDark = false;
+          try {
+            prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          } catch (e) {}
+          var resolved = mode === 'system' ? (prefersDark ? 'dark' : 'light') : mode;
+          // WCAG 相对亮度：与 pickAccentContrast 同算法（默认蓝底色取 #0f172a）。
+          var lin = function (c) {
+            return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+          };
+          var lum = function (hex) {
+            return (
+              0.2126 * lin(parseInt(hex.slice(1, 3), 16) / 255) +
+              0.7152 * lin(parseInt(hex.slice(3, 5), 16) / 255) +
+              0.0722 * lin(parseInt(hex.slice(5, 7), 16) / 255)
+            );
+          };
+          var l = lum(accent);
+          var white = 1.05 / (l + 0.05);
+          var dark = (l + 0.05) / (lum('#0f172a') + 0.05);
+          var contrast = white >= dark ? '#ffffff' : '#0f172a';
+          root.dataset.theme = resolved;
+          root.style.setProperty('--accent-base', accent);
+          root.style.setProperty('--accent-contrast', contrast);
+          root.style.colorScheme = resolved;
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

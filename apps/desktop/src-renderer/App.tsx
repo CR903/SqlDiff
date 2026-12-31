@@ -44,6 +44,8 @@ import {
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useDesktopStore, type LeftTab, type SlotId } from './store';
+import type { ThemeMode } from '../src-core/appearance';
+import { applyAppearanceToDom } from './appearance';
 import type { CompareRequest, CompareResult, CoverageReason, DataTableStatus, DiffItem, ExcludedObject, HistoryEntry, NodeGroup, NodeMeta, ObjectType, ResultSource, ReviewManifest, SecretBundle } from '../src-core/types';
 import { sanitizeIpcError } from '../src-core/ipc-error';
 import { visibleNodes } from './node-filter';
@@ -3272,6 +3274,8 @@ export default function App() {
   const toast = useDesktopStore((s) => s.toast);
   const preflightResults = useDesktopStore((s) => s.preflightResults);
   const preflightRunningKey = useDesktopStore((s) => s.preflightRunningKey);
+  const appearance = useDesktopStore((s) => s.appearance);
+  const systemPrefersDark = useDesktopStore((s) => s.systemPrefersDark);
 
   const setLeftTab = useDesktopStore((s) => s.setLeftTab);
   const setNodeKeyword = useDesktopStore((s) => s.setNodeKeyword);
@@ -3308,6 +3312,8 @@ export default function App() {
   const saveNodeGroup = useDesktopStore((s) => s.saveNodeGroup);
   const removeNodeGroup = useDesktopStore((s) => s.removeNodeGroup);
   const importNodeGroups = useDesktopStore((s) => s.importNodeGroups);
+  const setThemeMode = useDesktopStore((s) => s.setThemeMode);
+  const setSystemPrefersDark = useDesktopStore((s) => s.setSystemPrefersDark);
 
   // 节点管理本地状态：表单 Modal + 导出 Modal（DBeaver/DataGrip）+ 老串导入 Modal + 单卡测试延迟。
   const [nodeModal, setNodeModal] = useState<{ editingId: string | null } | null>(null);
@@ -3342,6 +3348,25 @@ export default function App() {
     void refreshNodes().catch(() => undefined);
     void refreshHistory().catch(() => undefined);
   }, []);
+
+  // 外观：把主题/强调色应用到 <html>（首帧已由 index.html 内联脚本先写一次，这里保持一致）。
+  useEffect(() => {
+    applyAppearanceToDom(appearance, systemPrefersDark);
+  }, [appearance, systemPrefersDark]);
+
+  // 跟随系统：监听 prefers-color-scheme（仅 system 模式的视觉会变；偏好变更由 store 应用 DOM）。
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent): void => setSystemPrefersDark(e.matches);
+    setSystemPrefersDark(mq.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, [setSystemPrefersDark]);
 
   // toast 轻提示 2.2s 自动消失（与 mock 一致）。
   useEffect(() => {
@@ -3675,6 +3700,19 @@ export default function App() {
           SqlDiff 桌面版 <span className="subtitle">离线可用 · 只读对比不执行</span>
         </div>
         <div className="topbar-right">
+          {/* 临时主题切换入口（本任务验证用；S2 顶部栏主题菜单与设置抽屉会替换并删除此控件） */}
+          <label className="theme-quick">
+            主题
+            <select
+              aria-label="主题"
+              value={appearance.themeMode}
+              onChange={(e) => setThemeMode(e.target.value as ThemeMode)}
+            >
+              <option value="dark">深色</option>
+              <option value="light">浅色</option>
+              <option value="system">跟随系统</option>
+            </select>
+          </label>
           <span>深色智能化</span>
           <span className="dot" />
           <button

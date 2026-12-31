@@ -63,6 +63,19 @@ import type {
   NodeCreateInput,
   SqlDiffApi,
 } from '../src-main/preload';
+import {
+  defaultAppearance,
+  normalizeAccentColor,
+  normalizeThemeMode,
+  type Appearance,
+  type ThemeMode,
+} from '../src-core/appearance';
+import {
+  applyAppearanceToDom,
+  loadAppearance,
+  persistAppearance,
+  systemPrefersDark as readSystemPrefersDark,
+} from './appearance';
 import { runDemoCompare } from './demo';
 
 export type LeftTab = 'all' | 'hist' | 'mine' | 'fav';
@@ -199,6 +212,8 @@ function writeStoredNodeGroups(groups: NodeGroup[]): void {
 const initialScenarios = readStoredScenarios();
 const initialSelectedScenarioIds = readStoredSelectedIds(initialScenarios);
 const initialNodeGroups = readStoredNodeGroups(seedNodes);
+const initialAppearance = loadAppearance();
+const initialSystemPrefersDark = readSystemPrefersDark();
 // 首次启动（含预览模式）即持久化归一化分组，确保分组 id 跨刷新稳定（折叠状态按 id 记忆）。
 writeStoredNodeGroups(initialNodeGroups);
 
@@ -294,6 +309,10 @@ interface DesktopState {
   resultError: string | null;
   /** toast 轻提示 */
   toast: string | null;
+  /** 外观偏好：主题模式 + 强调色（renderer localStorage 持久化，无秘密）。 */
+  appearance: Appearance;
+  /** 系统 prefers-color-scheme 当前是否偏好深色（system 模式解析依据）。 */
+  systemPrefersDark: boolean;
   setLeftTab: (t: LeftTab) => void;
   setNodeKeyword: (kw: string) => void;
   assignNode: (id: string) => void;
@@ -350,6 +369,14 @@ interface DesktopState {
   removeNodeGroup: (id: string) => Promise<boolean>;
   /** 合并导入分组（同名更新颜色、新分组追加），返回合并后的分组列表。 */
   importNodeGroups: (groups: NodeGroup[]) => NodeGroup[];
+  /** 切换主题模式（写 localStorage + 立即应用到 DOM）。 */
+  setThemeMode: (mode: ThemeMode) => void;
+  /** 设置强调色（归一化，非法值回退默认蓝；写 localStorage + 立即应用 DOM）。 */
+  setAccent: (accent: string) => void;
+  /** 整体应用外部/同步结果的外观（值相同不写）。 */
+  setAppearance: (next: Appearance) => void;
+  /** 更新系统深色偏好（仅 system 模式下重新应用 DOM，不写 localStorage）。 */
+  setSystemPrefersDark: (prefersDark: boolean) => void;
 }
 
 export const useDesktopStore = create<DesktopState>()((set, get) => ({
@@ -388,6 +415,8 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
   visibility: null,
   resultError: null,
   toast: null,
+  appearance: initialAppearance,
+  systemPrefersDark: initialSystemPrefersDark,
   setLeftTab: (t) => set({ leftTab: t }),
   setNodeKeyword: (kw) => set({ nodeKeyword: kw }),
   assignNode: (id) =>
@@ -784,6 +813,45 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     writeStoredNodeGroups(merged);
     set({ nodeGroups: merged });
     return merged;
+  },
+
+  setThemeMode: (mode) => {
+    const cur = get().appearance;
+    const next: Appearance = { ...cur, themeMode: normalizeThemeMode(mode) };
+    if (next.themeMode === cur.themeMode) return;
+    persistAppearance(next);
+    set({ appearance: next });
+    applyAppearanceToDom(next, get().systemPrefersDark, { animate: true });
+  },
+
+  setAccent: (accent) => {
+    const cur = get().appearance;
+    const next: Appearance = { ...cur, accent: normalizeAccentColor(accent) };
+    if (next.accent === cur.accent) return;
+    persistAppearance(next);
+    set({ appearance: next });
+    applyAppearanceToDom(next, get().systemPrefersDark, { animate: true });
+  },
+
+  setAppearance: (nextInput) => {
+    const cur = get().appearance;
+    const next: Appearance = {
+      themeMode: normalizeThemeMode(nextInput?.themeMode ?? defaultAppearance().themeMode),
+      accent: normalizeAccentColor(nextInput?.accent ?? defaultAppearance().accent),
+    };
+    if (next.themeMode === cur.themeMode && next.accent === cur.accent) return;
+    persistAppearance(next);
+    set({ appearance: next });
+    applyAppearanceToDom(next, get().systemPrefersDark);
+  },
+
+  setSystemPrefersDark: (prefersDark) => {
+    if (get().systemPrefersDark === prefersDark) return;
+    set({ systemPrefersDark: prefersDark });
+    const cur = get().appearance;
+    if (cur.themeMode === 'system') {
+      applyAppearanceToDom(cur, prefersDark);
+    }
   },
 
   runCompare: async () => {

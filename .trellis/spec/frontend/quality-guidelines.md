@@ -20,6 +20,8 @@ The project has Vitest but no React Testing Library, jsdom suite, snapshot frame
 - shared filter behavior is covered in `tests/core/verb-search.test.ts` and `tests/core/aspect-index.test.ts`;
 - grant-shape parsing is covered in `tests/core/visibility.test.ts` and the narrowing plus the false-`DROP` regression in `tests/main/compare-run-visibility.test.ts`. Keep the "before narrowing" control case: it is what proves the regression test can still fail.
 
+- `tests/core/appearance.test.ts` covers theme/accent normalization, storage parsing, theme resolution, and accent contrast color; `tests/renderer/appearance.test.ts` covers `sqldiff.appearance.v1` persistence, store actions, and DOM application. Theme changes require: dark baseline no-regression (token values equal previous hard-coded colors; allowed token normalizations documented in the task verification), light-theme screenshots of key surfaces (main, task card, fullscreen card, group modal, node modal, export/legacy import modals, Preflight history), computed-style assertions for `data-theme` / accent variables, simulated `prefers-color-scheme` in `system` mode, reload persistence, corrupted-storage fallback, and first-paint `data-theme` presence. Note: `--accent-contrast` may legitimately be `#0f172a` for the default blue; check contrast, not hard-coded white.
+- Keep the `index.html` anti-flash inline script and `src-core/appearance.ts` in sync (normalization, `resolveTheme`, `pickAccentContrast`). A change to one without the other is a defect.
 Add a focused renderer test for filter, formatting, storage parsing, or state-independent helper changes. Do not add a shallow snapshot that merely repeats JSX structure.
 
 ## UI Correctness
@@ -38,7 +40,7 @@ Add a focused renderer test for filter, formatting, storage parsing, or state-in
 
 ## Styling and Desktop Constraints
 
-- Production classes belong in `src-renderer/styles.css`; follow the existing dark palette and semantic class names. Avoid introducing a second styling system.
+- Production classes belong in `src-renderer/styles.css`; use semantic class names and only the theme CSS variables (`:root` dark baseline, `:root[data-theme="light"]` light overrides, `--accent*`, semantic/badge/token tokens). Avoid introducing a second styling system and avoid raw color literals in component selectors (allowed exceptions: `.brand` gradient, dynamic group-color fallbacks, color swatches/pickers). Verify changes in both dark and light themes; do not assume dark-only surfaces.
 - The app targets a desktop window with a minimum size in `createWindow`; the two-column grid (`280px minmax(0, 1fr)`) with a single horizontally scrolling task-board track (scenario groups and cards appended sideways, cards filling the content-area height) is intentional. Mobile responsiveness is not a current release criterion.
 - Preserve busy/disabled states for compare, node testing, saving, and table-list loading. Progress must remain visible during comparison.
 
