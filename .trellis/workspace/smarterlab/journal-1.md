@@ -741,3 +741,41 @@ sql-linkage：`deriveSuggestedEdits`/`applySuggestedEdit` 纯函数 + executive"
 ### Status
 
 [OK] **Completed**
+
+
+## Session 30: 主题状态栏迭代、配置同步与更新管理，并收尾并行功能
+<!-- trellis-session: v=2 fp=c707084c95bba4d5 -->
+
+**Date**: 2026-12-31
+**Task**: 主题状态栏迭代、配置同步与更新管理，并收尾并行功能
+**Branch**: `main`
+
+### Summary
+
+完成父任务 theme-statusbar（深/浅/跟随系统主题与强调色、顶部栏重构+设置抽屉、GitHub Gist 配置同步、检查更新与更新管理，clean 树 1186 项全绿+集成 smoke，并修复 store-sync 假时钟）；提交并行节点拖拽排序与任务卡操作区单行布局；清理旧 Qoder 配置；最终工作树 71 文件/1195 项全绿
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `dacbc6e` | feat(ui): 深/浅/跟随系统主题与强调色系统 |
+| `6b96f76` | feat(ui): 顶部栏重构与设置滑出层 |
+| `bcdc66b` | feat(sync): GitHub Gist 私有配置同步 |
+| `238ba87` | feat(update): 检查更新与更新管理（electron-updater + 未签名 macOS 降级） |
+| `fe39bcf` | test(sync): 固定 store-sync 假时钟，避免依赖真实时间 |
+| `f7d0be3` | docs(daily): 记录主题与状态栏父任务集成日志 |
+| `0c284e8` | feat(ui): 节点库支持拖拽分组与组内排序 |
+| `b461f62` | fix(ui): 任务卡操作区按钮保持单行并统一导出文案 |
+| `026ce90` | chore: 移除旧 Qoder 平台配置 |
+
+### Testing
+
+- [OK] typecheck, lint, vitest 1195, build 全通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真实发布：升级版本号并推送 v* tag 触发 release workflow；Windows 实机更新待后续
