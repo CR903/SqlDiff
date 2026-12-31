@@ -23,6 +23,7 @@
   },
   "author": "SqlDiff",
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "lucide-react": "^1.98.0",
     "monaco-editor": "^0.52.2",
     "mysql2": "^3.12.0",

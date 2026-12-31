@@ -26,6 +26,7 @@ apps/desktop/
 │   ├── sync-crypto.ts        # PBKDF2 + AES-256-GCM secret encryption for config sync
 │   ├── sync-github.ts        # GitHub Gist API client (injectable fetch)
 │   ├── sync-manager.ts       # config sync orchestration, fingerprints, logs, state events
+│   ├── update-manager.ts     # check/download/install update, mode resolution, prefs, timers
 │   └── converters/           # DBeaver exporter + future third-party importers
 ├── src-core/                 # deterministic comparison/filter/risk logic
 │   ├── types.ts              # cross-process domain contracts
@@ -39,6 +40,7 @@ apps/desktop/
 │   ├── preflight-rules.ts    # (v1 preflight) nine rule evaluators
 │   ├── preflight.ts          # (v1 preflight) buildPreflightReport + serialize + markdown
 │   ├── sync.ts               # config sync document schema/validation/merge/tombstone (pure)
+│   ├── release.ts            # update version/release parsing, asset pick, download URL allowlist (pure)
 │   └── ipc-error.ts          # renderer-safe IPC error sanitization
 ├── tests/                    # all *.test.ts; mirrors the tested source directory
 │   ├── core/                 # ← src-core

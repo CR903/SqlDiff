@@ -23,6 +23,11 @@ import type {
   SyncTestInput,
   SyncTestResult,
 } from '../src-core/sync';
+import type {
+  UpdatePrefs,
+  UpdatePrefsPatch,
+  UpdateSnapshot,
+} from './update-manager';
 
 export type { DBeaverExportResult } from './converters/dbeaver';
 export type { DatagripExportResult } from './converters/datagrip';
@@ -41,6 +46,14 @@ export type {
   SyncTestInput,
   SyncTestResult,
 } from '../src-core/sync';
+export type {
+  UpdateMode,
+  UpdatePrefs,
+  UpdatePrefsPatch,
+  UpdateProgress,
+  UpdateSnapshot,
+  UpdateState,
+} from './update-manager';
 
 // M2：nodes CRUD / test / export / import / 老串导入 + history 接 vault。
 // M3：conn.test / nodes.test 接真实 mysql2/ssh2（含延迟 ms），见 ./connection。
@@ -181,6 +194,20 @@ export interface SqlDiffApi {
     /** 订阅主进程状态推送（syncing/lastSyncAt/lastError 等）；返回取消订阅函数。 */
     onStatus: (cb: (status: SyncStatus) => void) => () => void;
   };
+  /**
+   * 检查更新与更新管理（主进程负责网络/下载/安装/偏好/定时器）：
+   * 渲染层只经这些方法交互，不直接请求 GitHub、不打开任意 URL；
+   * 状态经 `update.state` 推送，订阅返回取消函数。
+   */
+  update: {
+    getState: () => Promise<UpdateSnapshot>;
+    check: (input?: { manual?: boolean }) => Promise<UpdateSnapshot>;
+    download: () => Promise<UpdateSnapshot>;
+    install: () => Promise<boolean>;
+    setPrefs: (patch: UpdatePrefsPatch) => Promise<UpdatePrefs>;
+    openRelease: () => Promise<boolean>;
+    onState: (cb: (snapshot: UpdateSnapshot) => void) => () => void;
+  };
 }
 
 const api: SqlDiffApi = {
@@ -259,6 +286,22 @@ const api: SqlDiffApi = {
       ipcRenderer.on('sync.status', handler as (...args: unknown[]) => void);
       return () =>
         ipcRenderer.removeListener('sync.status', handler as (...args: unknown[]) => void);
+    },
+  },
+  update: {
+    getState: () => ipcRenderer.invoke('update.get-state') as Promise<UpdateSnapshot>,
+    check: (input?: { manual?: boolean }) =>
+      ipcRenderer.invoke('update.check', input ?? { manual: false }) as Promise<UpdateSnapshot>,
+    download: () => ipcRenderer.invoke('update.download') as Promise<UpdateSnapshot>,
+    install: () => ipcRenderer.invoke('update.install') as Promise<boolean>,
+    setPrefs: (patch: UpdatePrefsPatch) =>
+      ipcRenderer.invoke('update.set-prefs', patch) as Promise<UpdatePrefs>,
+    openRelease: () => ipcRenderer.invoke('update.open-release') as Promise<boolean>,
+    onState: (cb: (snapshot: UpdateSnapshot) => void) => {
+      const handler = (_event: unknown, snapshot: UpdateSnapshot): void => cb(snapshot);
+      ipcRenderer.on('update.state', handler as (...args: unknown[]) => void);
+      return () =>
+        ipcRenderer.removeListener('update.state', handler as (...args: unknown[]) => void);
     },
   },
 };

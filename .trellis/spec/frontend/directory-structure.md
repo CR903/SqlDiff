@@ -15,6 +15,8 @@ apps/desktop/
 │   ├── topbar.tsx                     # Topbar (left action group / right system group) + MenuButton
 │   ├── settings-drawer.tsx            # right-side settings drawer + theme/color/about panels
 │   ├── sync-settings-panel.tsx        # Settings · config sync panel (GitHub Gist)
+│   ├── update-text.ts                 # pure update status/mode/progress text helpers
+│   ├── update-settings-panel.tsx      # Settings · update panel + UpdateDialog
 │   ├── demo.ts                        # no-IPC comparison fixture
 │   ├── styles.css                     # global desktop styles with theme tokens
 │   └── vite-env.d.ts

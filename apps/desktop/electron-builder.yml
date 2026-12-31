@@ -1,6 +1,11 @@
 appId: com.sqldiff.desktop
 productName: SqlDiff
 copyright: Copyright © 2026 SqlDiff
+# GitHub Releases 发布源（electron-updater 的 app-update.yml / latest*.yml 元数据由 electron-builder 生成）
+publish:
+  provider: github
+  owner: CR903
+  repo: SqlDiff
 directories:
   output: release
 files:
@@ -9,6 +14,8 @@ files:
   - package.json
 win:
   icon: build/icon/icon.ico
+  # 含 Setup/版本/架构：匹配 src-core/release.ts pickReleaseAsset（win32 → .exe，优先 Setup/版本）
+  artifactName: ${productName}-Setup-${version}-${arch}.${ext}
   target:
     - target: nsis
       arch:
@@ -19,6 +26,8 @@ nsis:
   shortcutName: SqlDiff
 mac:
   icon: build/icon/icon.icns
+  # 含版本/架构：匹配 pickReleaseAsset（darwin → .dmg 按 arm64/x64 匹配；未签名自动下载路径按架构选包）
+  artifactName: ${productName}-${version}-${arch}.${ext}
   target:
     - target: dmg
       arch:

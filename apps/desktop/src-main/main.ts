@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, session, shell } from 'electron';
 import type { Pool } from 'mysql2/promise';
@@ -45,6 +46,11 @@ import {
 } from './converters/datagrip';
 import { SyncManager } from './sync-manager';
 import type { SyncConfigureInput, SyncRunInput, SyncTestInput } from '../src-core/sync';
+import {
+  UpdateManager,
+  type UpdatePrefsPatch,
+  type UpdaterLike,
+} from './update-manager';
 
 // M2：vault（safeStorage + OS 钥匙串 / AES-GCM 回退）+ nodes.json / history.json 接线。
 // M3：mysql2/promise + ssh2 单跳隧道池；nodes.test 走 vault 取密钥后调 testConnection，
@@ -121,6 +127,62 @@ function registerSyncIpc(): void {
   ipcMain.handle('sync.clearLogs', () => {
     getSyncManager().clearLogs();
   });
+}
+
+// 更新管理：延迟创建（启动后 10s 自动检查 / 24h 周期由管理器定时器驱动）；
+// 状态变化经 'update.state' 推送给渲染层；electron-updater 延迟 require，避免启动期副作用。
+let updateManager: UpdateManager | null = null;
+
+function loadAutoUpdater(): UpdaterLike | null {
+  try {
+    const requireFromMain = createRequire(__filename);
+    const mod = requireFromMain('electron-updater') as { autoUpdater?: UpdaterLike };
+    return mod?.autoUpdater ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function getUpdateManager(): UpdateManager {
+  if (updateManager) return updateManager;
+  const { userDataDir } = getContext();
+  updateManager = new UpdateManager({
+    currentVersion: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    isPackaged: app.isPackaged,
+    userDataDir,
+    downloadsDir: app.getPath('downloads'),
+    execPath: process.execPath,
+    autoUpdater: loadAutoUpdater(),
+    shell: {
+      openPath: (target) => shell.openPath(target),
+      openExternal: (url) => shell.openExternal(url),
+    },
+    onStateChange: (snapshot) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        try {
+          window.webContents.send('update.state', snapshot);
+        } catch {
+          // 窗口关闭/销毁时忽略推送失败。
+        }
+      }
+    },
+  });
+  return updateManager;
+}
+
+function registerUpdateIpc(): void {
+  ipcMain.handle('update.get-state', () => getUpdateManager().getSnapshot());
+  ipcMain.handle('update.check', (_event, input?: { manual?: boolean }) =>
+    getUpdateManager().check({ manual: input?.manual === true }),
+  );
+  ipcMain.handle('update.download', () => getUpdateManager().download());
+  ipcMain.handle('update.install', () => getUpdateManager().install());
+  ipcMain.handle('update.set-prefs', (_event, patch: unknown) =>
+    getUpdateManager().setPrefs((patch ?? {}) as UpdatePrefsPatch),
+  );
+  ipcMain.handle('update.open-release', () => getUpdateManager().openRelease());
 }
 
 // -- 节点输入校验/归一化 ----------------------------------------------------
@@ -341,6 +403,7 @@ function registerIpc(): void {
   registerNodesIpc();
   registerHistoryIpc();
   registerSyncIpc();
+  registerUpdateIpc();
   // 审查报告 manifest 头部需要应用版本（renderer 无法直接读 package.json）。
   ipcMain.handle('app.version', () => app.getVersion());
   // 外部链接（关于页 GitHub / Issues 等）：白名单校验通过才触发 shell.openExternal；非法返回 false。
@@ -505,6 +568,12 @@ function createWindow(): void {
 
 void app.whenReady().then(() => {
   registerIpc();
+  // 启动即创建更新管理器：注册 10s 启动检查 + 24h 周期定时器（读取用户偏好；失败不阻塞启动）。
+  try {
+    getUpdateManager();
+  } catch {
+    // 更新初始化失败不影响应用其他功能。
+  }
   // 导出兜底：正规路径走 file.save 另存为对话框；此处静默落 Downloads 只兜渲染层 Blob 回落。
   registerWillDownload(session.defaultSession, () => app.getPath('downloads'));
   createWindow();
@@ -519,5 +588,6 @@ app.on('window-all-closed', () => {
 
 // M3：退出前关闭全部 SSH 隧道（复用池不断开会悬挂; closeAll 内部幂等）。
 app.on('before-quit', () => {
+  updateManager?.dispose();
   void closeAll().catch(() => undefined);
 });

@@ -62,6 +62,8 @@ import type {
   DatagripExportResult,
   NodeCreateInput,
   SqlDiffApi,
+  UpdatePrefsPatch,
+  UpdateSnapshot,
 } from '../src-main/preload';
 import type {
   LocalSyncInput,
@@ -413,6 +415,21 @@ interface DesktopState {
   clearSyncLogs: () => Promise<void>;
   /** 应用启动后调用：读取状态，已在配置且 autoSync 时执行一次双向同步。 */
   runStartupSync: () => Promise<void>;
+  /** 检查更新快照（主进程 update.get-state / update.state 推送；null = 尚未读取或预览模式）。 */
+  updateSnapshot: UpdateSnapshot | null;
+  /** 更新提示弹窗开关（renderer-only UI 状态；顶部按钮/设置页均可打开）。 */
+  updateDialogOpen: boolean;
+  setUpdateDialogOpen: (open: boolean) => void;
+  setUpdateSnapshot: (snapshot: UpdateSnapshot) => void;
+  refreshUpdateState: () => Promise<void>;
+  /** 手动/自动检查更新；手动检查有新版时自动打开更新提示弹窗，已最新/失败写 toast。 */
+  checkUpdate: (opts?: { manual?: boolean }) => Promise<UpdateSnapshot | null>;
+  /** 下载并安装：updater 走应用内下载；download 模式下载完成后自动打开安装包。 */
+  downloadUpdate: () => Promise<void>;
+  /** 安装/打开已下载的更新（updater→quitAndInstall，download→openPath）。 */
+  installUpdate: () => Promise<boolean>;
+  setUpdatePrefs: (patch: UpdatePrefsPatch) => Promise<void>;
+  openReleasePage: () => Promise<void>;
 }
 
 /**
@@ -543,6 +560,8 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
   syncStatus: null,
   syncLogs: [],
   syncBusy: false,
+  updateSnapshot: null,
+  updateDialogOpen: false,
   setLeftTab: (t) => set({ leftTab: t }),
   setNodeKeyword: (kw) => set({ nodeKeyword: kw }),
   assignNode: (id) =>
@@ -1370,5 +1389,134 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     const status = get().syncStatus;
     if (!status?.configured || !status.autoSync || status.syncing) return;
     await get().runSync('bidirectional', { silent: true });
+  },
+
+  setUpdateDialogOpen: (open) => set({ updateDialogOpen: open }),
+
+  setUpdateSnapshot: (snapshot) => set({ updateSnapshot: snapshot }),
+
+  refreshUpdateState: async () => {
+    const api = getIpc();
+    if (!api?.update) return;
+    try {
+      const snapshot = await api.update.getState();
+      if (snapshot) set({ updateSnapshot: snapshot });
+    } catch {
+      // 忽略：保留上次快照。
+    }
+  },
+
+  checkUpdate: async (opts) => {
+    const manual = opts?.manual === true;
+    const api = getIpc();
+    if (!api?.update) {
+      if (manual) set({ toast: '当前为预览模式（无主进程），无法检查更新' });
+      return null;
+    }
+    try {
+      const snapshot = await api.update.check({ manual });
+      set({ updateSnapshot: snapshot });
+      if (manual) {
+        if (snapshot.state.phase === 'available') {
+          set({ updateDialogOpen: true });
+        } else if (snapshot.state.phase === 'not-available') {
+          set({ toast: '已是最新版本' });
+        } else if (snapshot.state.phase === 'error') {
+          set({ toast: `检查更新失败：${snapshot.state.error ?? '未知错误'}` });
+        }
+      }
+      return snapshot;
+    } catch (err) {
+      if (manual) set({ toast: `检查更新失败：${sanitizeIpcError(err)}` });
+      return null;
+    }
+  },
+
+  downloadUpdate: async () => {
+    const api = getIpc();
+    if (!api?.update) {
+      set({ toast: '当前为预览模式（无主进程），无法下载更新' });
+      return;
+    }
+    try {
+      const snapshot = await api.update.download();
+      set({ updateSnapshot: snapshot });
+      if (snapshot.state.phase === 'error') {
+        set({ toast: `下载更新失败：${snapshot.state.error ?? '未知错误'}` });
+        return;
+      }
+      if (snapshot.state.phase === 'downloaded') {
+        if (snapshot.mode === 'download') {
+          const opened = await api.update.install();
+          set({
+            toast: opened
+              ? '已下载并打开安装包，请拖入 Applications 覆盖'
+              : `已下载到 ${snapshot.state.downloadedPath ?? '下载目录'}，请手动打开安装包`,
+          });
+        } else if (snapshot.mode === 'updater') {
+          set({ toast: '更新已下载，点击「重启并安装」完成更新' });
+        }
+      }
+    } catch (err) {
+      set({ toast: `下载更新失败：${sanitizeIpcError(err)}` });
+    }
+  },
+
+  installUpdate: async () => {
+    const api = getIpc();
+    if (!api?.update) {
+      set({ toast: '当前为预览模式（无主进程），无法安装更新' });
+      return false;
+    }
+    try {
+      const ok = await api.update.install();
+      if (!ok) {
+        set({ toast: '无法安装更新：请打开发布页手动下载' });
+      } else if (get().updateSnapshot?.mode === 'download') {
+        set({ toast: '已打开安装包，请拖入 Applications 覆盖' });
+      }
+      return ok;
+    } catch (err) {
+      set({ toast: `安装更新失败：${sanitizeIpcError(err)}` });
+      return false;
+    }
+  },
+
+  setUpdatePrefs: async (patch) => {
+    const api = getIpc();
+    if (!api?.update) {
+      set({ toast: '当前为预览模式（无主进程），无法修改更新偏好' });
+      return;
+    }
+    try {
+      const prefs = await api.update.setPrefs(patch);
+      set((s) =>
+        s.updateSnapshot ? { updateSnapshot: { ...s.updateSnapshot, prefs } } : {},
+      );
+      // 主进程已同步广播 update.state；再取一次快照，避免忽略版本后状态短暂滞后。
+      try {
+        const snapshot = await api.update.getState();
+        if (snapshot) set({ updateSnapshot: snapshot });
+      } catch {
+        // 忽略刷新失败，保留刚写入的 prefs。
+      }
+      if (patch.ignoredVersion) set({ updateDialogOpen: false });
+    } catch (err) {
+      set({ toast: `保存更新偏好失败：${sanitizeIpcError(err)}` });
+    }
+  },
+
+  openReleasePage: async () => {
+    const api = getIpc();
+    if (!api?.update) {
+      set({ toast: '当前为预览模式（无主进程），无法打开发布页' });
+      return;
+    }
+    try {
+      const ok = await api.update.openRelease();
+      if (!ok) set({ toast: '打开发布页失败' });
+    } catch (err) {
+      set({ toast: `打开发布页失败：${sanitizeIpcError(err)}` });
+    }
   },
 }));

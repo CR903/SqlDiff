@@ -47,6 +47,7 @@ import { applyAppearanceToDom } from './appearance';
 import { Topbar } from './topbar';
 import { SettingsDrawer, type SettingsSection } from './settings-drawer';
 import { SyncSettingsPanel } from './sync-settings-panel';
+import { UpdateDialog, UpdateSettingsPanel } from './update-settings-panel';
 import type { CompareRequest, CompareResult, CoverageReason, DataTableStatus, DiffItem, ExcludedObject, HistoryEntry, NodeGroup, NodeMeta, ObjectType, ResultSource, ReviewManifest, SecretBundle } from '../src-core/types';
 import { sanitizeIpcError } from '../src-core/ipc-error';
 import { visibleNodes } from './node-filter';
@@ -3243,6 +3244,12 @@ export default function App() {
   const refreshSyncStatus = useDesktopStore((s) => s.refreshSyncStatus);
   const setSyncStatus = useDesktopStore((s) => s.setSyncStatus);
   const runStartupSync = useDesktopStore((s) => s.runStartupSync);
+  const updateSnapshot = useDesktopStore((s) => s.updateSnapshot);
+  const updateDialogOpen = useDesktopStore((s) => s.updateDialogOpen);
+  const setUpdateDialogOpen = useDesktopStore((s) => s.setUpdateDialogOpen);
+  const setUpdateSnapshot = useDesktopStore((s) => s.setUpdateSnapshot);
+  const refreshUpdateState = useDesktopStore((s) => s.refreshUpdateState);
+  const checkUpdate = useDesktopStore((s) => s.checkUpdate);
 
   // 节点管理本地状态：表单 Modal + 导出 Modal（DBeaver/DataGrip）+ 老串导入 Modal + 单卡测试延迟。
   const [nodeModal, setNodeModal] = useState<{ editingId: string | null } | null>(null);
@@ -3303,6 +3310,25 @@ export default function App() {
       }
     };
   }, [refreshSyncStatus, setSyncStatus, runStartupSync]);
+
+  // 检查更新：读取快照 + 订阅主进程 update.state 推送（更新进度/检查结果实时刷新）。
+  useEffect(() => {
+    let unsub: (() => void) | undefined;
+    try {
+      const api = (window as unknown as { sqldiff?: SqlDiffApi }).sqldiff;
+      unsub = api?.update?.onState?.((snapshot) => setUpdateSnapshot(snapshot));
+    } catch {
+      unsub = undefined;
+    }
+    void refreshUpdateState();
+    return () => {
+      try {
+        unsub?.();
+      } catch {
+        // 忽略取消订阅异常。
+      }
+    };
+  }, [refreshUpdateState, setUpdateSnapshot]);
 
   // 外观：把主题/强调色应用到 <html>（首帧已由 index.html 内联脚本先写一次，这里保持一致）。
   useEffect(() => {
@@ -3521,9 +3547,9 @@ export default function App() {
     setSettingsOpen(true);
   };
 
-  // 检查更新：S4 接入真实更新检测前的占位回调（给明确提示，不报错、不发请求）。
+  // 检查更新（手动）：checkUpdate 在有新版时打开更新弹窗、已最新/失败时 toast。
   const handleCheckUpdate = (): void => {
-    setToast('更新检查将在后续版本接入');
+    void checkUpdate({ manual: true });
   };
 
   // 外部链接：统一走主进程白名单校验后的 app.openExternal（仅允许 https://github.com/CR903/SqlDiff*）。
@@ -3671,6 +3697,10 @@ export default function App() {
   };
 
   const resolvedTheme = resolveTheme(appearance.themeMode, systemPrefersDark);
+  const updateState = updateSnapshot?.state;
+  const updateBusy = updateState?.phase === 'checking';
+  const updateBadge =
+    updateState?.phase === 'available' || updateState?.phase === 'downloaded';
 
   return (
     <div className="app">
@@ -3687,8 +3717,8 @@ export default function App() {
         onOpenPreflightHistory={() => setPreflightHistoryOpen(true)}
         onOpenSettings={openSettings}
         onCheckUpdate={handleCheckUpdate}
-        updateBusy={false}
-        updateBadge={false}
+        updateBusy={updateBusy}
+        updateBadge={updateBadge}
         themeMode={appearance.themeMode}
         resolvedTheme={resolvedTheme}
         onSetThemeMode={setThemeMode}
@@ -3971,6 +4001,7 @@ export default function App() {
           setGroupModalOpen(true);
         }}
         syncPanel={<SyncSettingsPanel />}
+        updatePanel={<UpdateSettingsPanel />}
         onOpenExternal={(url) => void handleOpenExternal(url)}
       />
       {scenarioModalOpen && (
@@ -4024,6 +4055,7 @@ export default function App() {
         />
       )}
       {riskCard && <RiskModal card={riskCard} onClose={() => setRiskCard(null)} />}
+      {updateDialogOpen && <UpdateDialog onClose={() => setUpdateDialogOpen(false)} />}
       {toast && <div className="toast show">{toast}</div>}
     </div>
   );
