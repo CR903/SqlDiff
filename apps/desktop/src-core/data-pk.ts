@@ -125,9 +125,21 @@ export function parseUniqueKeys(ddl: string | null | undefined): UniqueKeyDef[] 
  *   无任何唯一键时 reason 说明无 PRIMARY KEY 且无 UNIQUE 键。
  */
 export function qualifyIdentity(ddl: string | null | undefined): TableIdentity {
-  const pk = parseTablePK(ddl);
+  return qualifyWith(ddl, parseTablePK(ddl), parseUniqueKeys(ddl));
+}
+
+/** PostgreSQL 行身份判定：解析规范化 CREATE TABLE（双引号标识符 + CONSTRAINT 子句）。 */
+export function qualifyPgIdentity(ddl: string | null | undefined): TableIdentity {
+  return qualifyWith(ddl, parsePgTablePK(ddl), parsePgUniqueKeys(ddl));
+}
+
+function qualifyWith(
+  _ddl: string | null | undefined,
+  pk: string[] | null,
+  uniques: UniqueKeyDef[],
+): TableIdentity {
+  void _ddl;
   if (pk) return { kind: 'pk', cols: pk };
-  const uniques = parseUniqueKeys(ddl);
   for (const u of uniques) {
     if (u.nullable.every((n) => !n)) return { kind: 'unique', cols: u.cols, name: u.name };
   }
@@ -140,4 +152,99 @@ export function qualifyIdentity(ddl: string | null | undefined): TableIdentity {
     return `${label}含可空列：${nullCols.join('、')}`;
   });
   return { kind: 'none', reason: details.join('；') };
+}
+
+// ---------------------------------------------------------------------------
+// PostgreSQL 行身份（规范化 CREATE TABLE 的双引号 / CONSTRAINT 语法）
+// ---------------------------------------------------------------------------
+
+function pgUnquote(raw: string): string {
+  const s = raw.trim();
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    return s.slice(1, -1).replace(/""/g, '"');
+  }
+  return s;
+}
+
+/** 解析 PG 列清单：支持 `"col"`、裸列名与 `col opclass`（只取列名）；表达式列返回 null。 */
+function parsePgColumnList(body: string): string[] | null {
+  const cols: string[] = [];
+  for (const part of body.split(',')) {
+    const p = part.trim();
+    if (!p) continue;
+    let col = '';
+    if (p.startsWith('"')) {
+      const end = p.indexOf('"', 1);
+      let i = 1;
+      col = '';
+      while (i < p.length) {
+        if (p[i] === '"') {
+          if (p[i + 1] === '"') {
+            col += '"';
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        col += p[i];
+        i += 1;
+      }
+      if (i === 0) return null;
+      void end;
+      // 引号后若还有其它 token（如 opclass / DESC / 表达式），保守跳过。
+      const rest = p.slice(i).trim();
+      if (rest && !/^(ASC|DESC|NULLS\s+(FIRST|LAST))$/i.test(rest)) return null;
+    } else {
+      const m = /^([A-Za-z_][\w$]*)(?:\s+(?:ASC|DESC|NULLS\s+(?:FIRST|LAST)))?$/i.exec(p);
+      if (!m) return null;
+      col = m[1];
+    }
+    if (col && !cols.includes(col)) cols.push(col);
+  }
+  return cols.length > 0 ? cols : null;
+}
+
+/** 从规范化 CREATE TABLE 文本判断列是否显式 NOT NULL。 */
+function isPgColumnNotNull(ddl: string, col: string): boolean {
+  const esc = escapeRegExp(col);
+  const re = new RegExp(`^[ \\t]*"${esc}"[^\\n]*`, 'gim');
+  const m = re.exec(ddl);
+  if (!m) return false;
+  return /\bNOT\s+NULL\b/i.test(stripQuoted(m[0]));
+}
+
+export function parsePgTablePK(ddl: string | null | undefined): string[] | null {
+  if (typeof ddl !== 'string' || ddl.length === 0) return null;
+  const m = /PRIMARY\s+KEY\s*\(([^)]*)\)/i.exec(ddl);
+  if (!m) return null;
+  return parsePgColumnList(m[1]);
+}
+
+export function parsePgUniqueKeys(ddl: string | null | undefined): UniqueKeyDef[] {
+  if (typeof ddl !== 'string' || ddl.length === 0) return [];
+  const out: UniqueKeyDef[] = [];
+  const seen = new Set<string>();
+  const add = (name: string | null, cols: string[] | null): void => {
+    if (!cols || cols.length === 0) return;
+    const key = `${name ?? ''}\0${cols.join('\0')}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({
+      name,
+      cols,
+      nullable: cols.map((c) => !isPgColumnNotNull(ddl, c)),
+    });
+  };
+  const conRe = /CONSTRAINT\s+"((?:[^"]|"")*)"\s+UNIQUE\s*\(([^)]*)\)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = conRe.exec(ddl)) !== null) {
+    add(pgUnquote(m[1]), parsePgColumnList(m[2]));
+  }
+  const idxRe =
+    /CREATE\s+UNIQUE\s+INDEX\s+("(?:[^"]|"")*"|[A-Za-z_][\w$]*)\s+ON\s+[^(]+\(([^)]*)\)/gi;
+  while ((m = idxRe.exec(ddl)) !== null) {
+    add(pgUnquote(m[1]), parsePgColumnList(m[2]));
+  }
+  return out;
 }

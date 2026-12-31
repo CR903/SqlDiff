@@ -1,6 +1,8 @@
 // M1 骨架：跨层契约的唯一事实来源（per design.md Contracts）。
 // 引擎/存储逻辑分别在 M2（vault）、M3（连接层）、M4（diff 移植）实现，本文件只定类型。
 
+import type { Engine } from './engine';
+
 export type ObjectType = 'table' | 'view' | 'procedure' | 'function';
 
 /** 对象过滤口径（含数据行 'data'，与结构四类型并列，UI 对象 chips 多选用）。 */
@@ -49,8 +51,10 @@ export interface NodeMeta {
   id: string;
   alias: string;
   host: string;
-  /** 默认 3306 */
+  /** 默认 mysql/mariadb 3306，postgres 5432 */
   port: number;
+  /** 引擎；旧数据缺失视为 mysql（见 src-core/engine.ts resolveEngine）。 */
+  engine?: Engine;
   user: string;
   database: string;
   group?: string;

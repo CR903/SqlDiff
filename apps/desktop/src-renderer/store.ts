@@ -18,6 +18,7 @@ import type {
 import type { PreflightReport } from '../src-core/preflight-types';
 import { getSummary } from '../src-core/preflight';
 import { sanitizeIpcError } from '../src-core/ipc-error';
+import { crossEngineMessage, isSameEngine, resolveEngine } from '../src-core/engine';
 import {
   DEFAULT_NODE_GROUP,
   attachGroupsToExportDoc,
@@ -1151,6 +1152,19 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       set({ toast: '请先在 A / B 槽各放入一个节点（拖拽或下拉选择）' });
       return;
     }
+    const selectedNodeA = s.nodes.find((n) => n.id === s.slotA);
+    const selectedNodeB = s.nodes.find((n) => n.id === s.slotB);
+    if (
+      selectedNodeA &&
+      selectedNodeB &&
+      !isSameEngine(resolveEngine(selectedNodeA), resolveEngine(selectedNodeB))
+    ) {
+      // 跨引擎拒绝：renderer 侧先行拦截（不发起 IPC / 不进入 comparing）；主进程 compare.run 同样校验。
+      set({
+        toast: crossEngineMessage(resolveEngine(selectedNodeA), resolveEngine(selectedNodeB)),
+      });
+      return;
+    }
     const { slotA, slotB, tableFilter, dataPairs, confirmDataThreshold } = s;
     const { scopes, includeData } = requiredScopesForScenarios(s.scenarios, s.selectedScenarioIds);
     if (s.selectedScenarioIds.length === 0 || (scopes.length === 0 && !includeData)) {
@@ -1344,6 +1358,11 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     const bNode = s.nodes.find((n) => n.id === req.bId);
     if (!bNode) {
       set({ toast: '目标节点（B）已不存在，请重新选择' });
+      return;
+    }
+    if (resolveEngine(bNode) === 'postgres') {
+      // P1-1：PostgreSQL Preflight 明确不支持；在调用 IPC 前拦截并提示（主进程同样拒绝）。
+      set({ toast: 'Preflight/加速建议当前仅支持 MySQL 与 MariaDB' });
       return;
     }
     set({ preflightRunningKey: cardKey });

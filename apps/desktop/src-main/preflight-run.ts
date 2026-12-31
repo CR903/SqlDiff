@@ -18,6 +18,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { DiffItem, NodeMeta, SecretBundle } from '../src-core/types';
+import { resolveEngine } from '../src-core/engine';
 import { classifyDdl, lookupOnlineDdl } from '../src-core/preflight-ddl';
 
 import {
@@ -231,6 +232,10 @@ export async function runPreflight(
   const nodes = loadNodes(ctx.userDataDir);
   const node = nodes.find((n) => n.id === req.bId);
   if (!node) throw new Error(`preflight: 目标节点不存在（${req.bId}），请重新选择`);
+  // P1-1：Preflight / 在线 DDL 加速建议仅覆盖 MySQL 与 MariaDB；PostgreSQL 明确拒绝（不产出假报告）。
+  if (resolveEngine(node) === 'postgres') {
+    throw new Error('Preflight/加速建议当前仅支持 MySQL 与 MariaDB');
+  }
   const secret: SecretBundle = deps.secretProvider?.(req.bId) ?? {};
 
   // --- 提取目标表清单（v1 只用 information_schema 查表规模/索引） ---

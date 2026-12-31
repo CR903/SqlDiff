@@ -14,8 +14,10 @@
 // 3. Date/Buffer 显式转义为字符串字面量（老代码靠隐式 toString，Buffer 会吐 "[object]" 乱码）。
 
 import { DEFAULT_INSERT_BATCH } from './data-options';
+import type { SqlDialect } from './engine';
+import { quoteIdent } from './dialects/sql';
 
-/** 数据行（mysql2 RowDataPacket 形状：列名 -> 值）。 */
+/** 数据行（mysql2 RowDataPacket / pg rows 形状：列名 -> 值）。 */
 export type DataRow = Record<string, unknown>;
 
 export interface DataDiffResult {
@@ -45,14 +47,24 @@ export function getDataPKV(row: DataRow, pk: readonly string[]): string {
   return v.length > 0 ? v.substring(0, v.length - 1) : v;
 }
 
-/** 值 -> SQL 字面量（见文件头差异说明 2/3）。 */
-export function sqlLiteral(value: unknown): string {
+/** PostgreSQL 字符串字面量转义：单引号加倍（standard_conforming_strings 下反斜杠不转义）。 */
+function pgStringLiteral(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+/** 值 -> SQL 字面量（见文件头差异说明 2/3）；dialect 默认 mysql 保持既有输出不变。 */
+export function sqlLiteral(value: unknown, dialect: SqlDialect = 'mysql'): string {
   if (value === null || value === undefined) return 'NULL';
-  if (typeof value === 'string') return `'${addslashes(value)}'`;
+  if (typeof value === 'string') {
+    return dialect === 'postgres' ? pgStringLiteral(value) : `'${addslashes(value)}'`;
+  }
   if (typeof value === 'number' || typeof value === 'bigint') {
     return Number.isFinite(Number(value)) ? String(value) : 'NULL';
   }
-  if (typeof value === 'boolean') return value ? '1' : '0';
+  if (typeof value === 'boolean') {
+    if (dialect === 'postgres') return value ? 'TRUE' : 'FALSE';
+    return value ? '1' : '0';
+  }
   if (value instanceof Date) {
     if (Number.isNaN(value.getTime())) return 'NULL';
     const pad = (n: number): string => String(n).padStart(2, '0');
@@ -62,18 +74,33 @@ export function sqlLiteral(value: unknown): string {
     );
   }
   if (typeof Buffer !== 'undefined' && Buffer.isBuffer(value)) {
+    if (dialect === 'postgres') return `'\\x${value.toString('hex')}'::bytea`;
     return `'${addslashes(value.toString('utf8'))}'`;
   }
-  return `'${addslashes(String(value))}'`;
+  const s = String(value);
+  return dialect === 'postgres' ? pgStringLiteral(s) : `'${addslashes(s)}'`;
 }
 
 /** `WHERE `a`=.. AND `b`=..`（主键等值，值取目标行；老 diffData:172-180 / :190-196 同语义）。 */
-function pkWhere(tablePk: readonly string[], targetRow: DataRow): string {
-  return tablePk.map((col) => `${escapeDataIdent(col)}=${sqlLiteral(targetRow[col])}`).join(' AND ');
+function pkWhere(
+  tablePk: readonly string[],
+  targetRow: DataRow,
+  dialect: SqlDialect = 'mysql',
+): string {
+  return tablePk
+    .map((col) => `${quoteIdent(dialect, col)}=${sqlLiteral(targetRow[col], dialect)}`)
+    .join(' AND ');
 }
 
-function insertStatement(table: string, rows: DataRow[]): string {
+function insertStatement(table: string, rows: DataRow[], dialect: SqlDialect = 'mysql'): string {
   const cols = Object.keys(rows[0] ?? {});
+  if (dialect === 'postgres') {
+    const colList = cols.map((c) => quoteIdent(dialect, c)).join(', ');
+    const values = rows
+      .map((r) => `(${cols.map((c) => sqlLiteral(r[c], dialect)).join(',')})`)
+      .join(',');
+    return `INSERT INTO ${quoteIdent(dialect, table)} (${colList}) VALUES ${values};\n`;
+  }
   const values = rows
     .map((r) => `(${cols.map((c) => sqlLiteral(r[c])).join(',')})`)
     .join(',');
@@ -92,8 +119,11 @@ export function diffDataRows(
   pk: readonly string[],
   table: string,
   insertBatch = DEFAULT_INSERT_BATCH,
+  dialect: SqlDialect = 'mysql',
 ): DataDiffResult {
   const batch = Number.isInteger(insertBatch) && insertBatch > 0 ? insertBatch : DEFAULT_INSERT_BATCH;
+  const qi = (name: string): string => quoteIdent(dialect, name);
+  const lit = (v: unknown): string => sqlLiteral(v, dialect);
   const keys: string[] = [];
   const mapA = new Map<string, DataRow>();
   const mapB = new Map<string, DataRow>();
@@ -119,7 +149,7 @@ export function diffDataRows(
       continue;
     }
     if (!d1 && d2) {
-      deletes.push(`DELETE FROM ${escapeDataIdent(table)} WHERE ${pkWhere(pk, d2)};\n`);
+      deletes.push(`DELETE FROM ${qi(table)} WHERE ${pkWhere(pk, d2, dialect)};\n`);
       continue;
     }
     if (!d1 || !d2) continue;
@@ -127,17 +157,17 @@ export function diffDataRows(
     let setClause = '';
     for (const col of Object.keys(d1)) {
       if (d1[col] == d2[col]) continue; // 老语义宽松比对（1 == '1'），避免驱动类型差异误报 UPDATE
-      setClause += `${escapeDataIdent(col)}=${sqlLiteral(d1[col])},`;
+      setClause += `${qi(col)}=${lit(d1[col])},`;
     }
     if (setClause.length === 0) continue;
     updates.push(
-      `UPDATE ${escapeDataIdent(table)} SET ${setClause.substring(0, setClause.length - 1)} WHERE ${pkWhere(pk, d2)};\n`,
+      `UPDATE ${qi(table)} SET ${setClause.substring(0, setClause.length - 1)} WHERE ${pkWhere(pk, d2, dialect)};\n`,
     );
   }
 
   const inserts: string[] = [];
   for (let i = 0; i < insertRows.length; i += batch) {
-    inserts.push(insertStatement(table, insertRows.slice(i, i + batch)));
+    inserts.push(insertStatement(table, insertRows.slice(i, i + batch), dialect));
   }
   return { inserts, deletes, updates };
 }

@@ -17,6 +17,13 @@ There is no HTTP error response. Main-process failures reject the `ipcRenderer.i
 | A real comparison fails while the app has no backend | demo results with `source: 'demo'` | `store.runCompare` development path only; status bar prefixes `本地示例 ·` |
 | Clipboard write fails | `sql.copy` returns `false` | `copyText` falls back to browser clipboard/`execCommand` |
 
+## Multi-Engine Errors (P1-1)
+
+- Cross-engine A/B: renderer blocks before IPC and main `compare.run`/`data.run`/`data.tables` reject before connecting, with identical text `不支持跨引擎对比：<A> ↔ <B>`.
+- PostgreSQL Preflight: reject with readable `Preflight/加速建议当前仅支持 MySQL 与 MariaDB` (main + store guard); never emit a fake report.
+- PG connection failures map to readable codes/messages (`PG_AUTH`, `PG_DATABASE_NOT_FOUND`, `PG_TIMEOUT`, `PG_CONNECT`) with passwords redacted; PG metadata partial failures become `CoverageSkip` entries, not thrown comparison failures.
+- Invalid `engine` on node create/update/import → readable `nodes: engine 仅支持 mysql/mariadb/postgres`; legacy missing engine resolves mysql. See [Multi-Engine Contract](./engines.md).
+
 ## Validation Before Side Effects
 
 - Validate at the main-process boundary. `assertNonEmpty`, `normalizePort`, and `buildNodeMeta` in `src-main/main.ts` normalize node input before writing metadata or secrets.

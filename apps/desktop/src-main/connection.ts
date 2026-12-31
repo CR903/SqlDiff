@@ -13,6 +13,7 @@ import { createConnection, createPool, type ConnectionOptions, type Pool } from 
 import net from 'node:net';
 import { Client, type ConnectConfig } from 'ssh2';
 import type { ConnTestResult, NodeMeta, SecretBundle } from '../src-core/types';
+import { engineDefaultPort, resolveEngine } from '../src-core/engine';
 
 /** ssh2 ready 超时（ms）。 */
 export const SSH_READY_TIMEOUT_MS = 15_000;
@@ -94,7 +95,7 @@ export function buildMysqlConfig(
   const viaTunnel = typeof localPort === 'number';
   return {
     host: viaTunnel ? '127.0.0.1' : node.host,
-    port: viaTunnel ? localPort : normPort(node.port, 3306),
+    port: viaTunnel ? localPort : normPort(node.port, engineDefaultPort(resolveEngine(node))),
     user: node.user,
     password: secret.password ?? '',
     database: node.database,
@@ -108,10 +109,10 @@ export function resolveMysqlEndpoint(
   localPort?: number,
 ): { host: string; port: number } {
   if (typeof localPort === 'number') return { host: '127.0.0.1', port: localPort };
-  return { host: node.host, port: normPort(node.port, 3306) };
+  return { host: node.host, port: normPort(node.port, engineDefaultPort(resolveEngine(node))) };
 }
 
-function validateNode(node: NodeMeta): void {
+export function validateNode(node: NodeMeta): void {
   if (!node || typeof node !== 'object') throw new ConnectionError('BAD_NODE', '节点为空');
   if (!node.host) throw new ConnectionError('BAD_NODE', `节点 ${node.alias || node.id} 缺少 host`);
   if (!node.user) throw new ConnectionError('BAD_NODE', `节点 ${node.alias || node.id} 缺少 user`);
@@ -242,7 +243,7 @@ export async function ensureTunnel(node: NodeMeta, secret: SecretBundle = {}): P
   const task = (async (): Promise<TunnelEntry> => {
     const sshCfg = buildSshConnectConfig(node, secret);
     const client = await connectSsh(sshCfg);
-    const dbPort = normPort(node.port, 3306);
+    const dbPort = normPort(node.port, engineDefaultPort(resolveEngine(node)));
     let lastErr: unknown = null;
     for (let attempt = 0; attempt < MAX_TUNNEL_ATTEMPTS; attempt += 1) {
       const port = pickRandomPort();

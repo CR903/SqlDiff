@@ -1,4 +1,6 @@
-# MySQL Read-Only Guidelines
+# Database Read-Only Guidelines (MySQL / MariaDB / PostgreSQL)
+
+> Multi-engine (P1-1): MySQL stays on the existing `mysql2` read-only rules below; MariaDB reuses the same path via `src-main/engines/mysql-adapter.ts`; PostgreSQL uses `src-main/engines/pg-adapter.ts` (read-only `SELECT` on `pg_catalog`/`information_schema`, schema fixed to `public`). See [Multi-Engine Contract](./engines.md) for engine resolution, adapter signatures, dialect SQL and limitations. Never execute generated DDL/DML on any engine.
 
 ## No Database Ownership Layer
 
@@ -86,6 +88,14 @@ Verified on 2026-10-05, so this is recorded as a known-safe state rather than a 
 - A hypothetical caller sending only `includeData: true` without the token gets `normalizeScopes` → the structural set implied by its own `scopes`, plus data on. That is the intuitive reading, not a silent divergence.
 
 When adding a second caller, send both fields as `store.ts` does. Collapsing `hasDataScope` to read only `includeData` would be a behavior change to a documented compatibility path, not a cleanup — take it to a product decision first.
+
+## PostgreSQL Read-Only Notes (P1-1)
+
+- All PG queries are fixed literal SQL or parameterized with `$1` (schema `public`, OIDs); no identifier/schema interpolation from user input.
+- Metadata collects tables/columns/constraints/indexes/views/functions/procedures via `format_type`, `pg_get_constraintdef`, `pg_get_indexdef`, `pg_get_viewdef`, `pg_get_functiondef`; aggregates/window functions and materialized views are excluded in P1; per-object/query failures are recorded in `skipped` and never produce fake DROP.
+- Visibility uses conservative `has_table_privilege`/`has_function_privilege` probes: any denied → `partial`, probe failure → `reliable:false` (existing narrowing semantics).
+- Data compare SQL is dialect-generated (`src-core/dialects/sql.ts`): double-quoted identifiers, `$n` params, `LIMIT ... OFFSET`, `COUNT(*)::bigint`, tuple PK comparison; rows normalized to existing `DataRow`. MySQL defaults keep their exact SQL/text.
+- Connection errors map to readable Chinese codes (`PG_AUTH` / `PG_DATABASE_NOT_FOUND` / `PG_TIMEOUT` / `PG_CONNECT`) without leaking passwords.
 
 ## Snapshot and Direction Semantics
 

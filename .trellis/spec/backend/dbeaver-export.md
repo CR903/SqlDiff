@@ -54,6 +54,11 @@ exportSavedMessage(prefix: string, filePath: string): string
 - `save-password` is `false` at both connection and SSH-handler levels. The literal control key `save-password` is allowed only with that value; no secret-valued field such as `password`, `sshPassword`, `privateKey`, `passphrase`, `userPassword`, `keyValue`, or Vault ciphertext may appear in the document, warnings, or toast. Audit prose may name forbidden keys, but task evidence must never contain their values or ciphertext.
 - The export path must not call `Vault.getNodeSecret` or accept a `SecretBundle`; the main handler reads `NodeMeta` only.
 
+## 3.1 Multi-Engine (P1-1)
+
+- mysql/mariadb: reuse existing MySQL provider (`provider: mysql`, `driver: mysql8`) as before; postgres: `provider: postgresql` with PG configuration fields (host/port/database/username), no secrets.
+- All engines keep deterministic topology-only output and existing MySQL golden unchanged; invalid/unknown engine is rejected. Tests: `tests/converters/multi-engine.test.ts` (see [Multi-Engine Contract](./engines.md)).
+
 ## 4. Validation & Error Matrix
 
 | Condition | Result |

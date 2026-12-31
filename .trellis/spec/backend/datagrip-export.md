@@ -71,6 +71,11 @@ exportSavedMessage(prefix: string, filePath: string): string
 - **sshConfigs.xml omission**: when no selected node has SSH enabled, `sshConfigsXml` is `undefined` and not pushed to `files[]`. The export yields exactly two files.
 - **File order**: `files[]` is always `[dataSources.xml, dataSources.local.xml, (sshConfigs.xml?)]` — order is stable for deterministic CDP assertions.
 
+## 3.1 Multi-Engine (P1-1)
+
+- mysql → existing `jdbc:mysql://...` / MySQL driver; mariadb → `jdbc:mariadb://...` / `org.mariadb.jdbc.Driver`; postgres → `jdbc:postgresql://host:port/database` / PG driver, with SSH config reuse and deterministic three-file output.
+- Invalid engine rejected; no secrets in XML. Existing MySQL golden unchanged; tests in `tests/converters/multi-engine.test.ts` (see [Multi-Engine Contract](./engines.md)).
+
 ## 4. Validation & Error Matrix
 
 | Condition | Result |

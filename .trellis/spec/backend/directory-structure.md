@@ -7,6 +7,8 @@ In this repository, “backend” means the Electron main process plus code shar
 ```text
 apps/desktop/
 ├── src-main/                 # Node/Electron runtime
+│   ├── engines/              # P1-1 engine adapters: types.ts, mysql-adapter.ts (mysql+mariadb), pg-adapter.ts, index.ts
+│   ├── update-manager.ts     # check/download/install update, mode resolution, prefs, timers
 │   ├── main.ts               # app lifecycle, BrowserWindow, ipcMain handlers
 │   ├── preload.ts            # contextBridge API and renderer-facing input types
 │   ├── vault.ts              # safeStorage adapter, AES-GCM, secret files, legacy import
@@ -29,6 +31,8 @@ apps/desktop/
 │   ├── update-manager.ts     # check/download/install update, mode resolution, prefs, timers
 │   └── converters/           # DBeaver exporter + future third-party importers
 ├── src-core/                 # deterministic comparison/filter/risk logic
+│   ├── engine.ts             # Engine registry: default ports, labels, cross-engine guard, formatter language
+│   ├── dialects/             # sql.ts (dialect helpers), postgres-table.ts, postgres-routine.ts
 │   ├── types.ts              # cross-process domain contracts
 │   ├── diff.ts               # ported structural diff semantics
 │   ├── compare.ts            # DiffItem assembly, sorting, export text
@@ -54,6 +58,7 @@ apps/desktop/
 ## Ownership Rules
 
 - `src-main/main.ts` is the composition root for Electron lifecycle, window creation, IPC registration, clipboard, downloads, and shutdown cleanup. Keep handlers thin; delegate work as `registerNodesIpc` does to `vault.ts` and `store-json.ts`, and `compare.run` does to `compare-run.ts`.
+- Engine adapters live in `src-main/engines/` (`getEngineAdapter(resolveEngine(node))`): `mysql-adapter.ts` covers mysql + mariadb via the existing mysql2 path; `pg-adapter.ts` is the only module importing `pg` (dynamic import) and uses SSH tunnel reuse with `engineDefaultPort` (postgres 5432). `src-core/engine.ts` is the single source for engine normalization/default ports/labels/cross-engine message; never read raw `node.engine` directly. PostgreSQL dialect diff lives in `src-core/dialects/`; MySQL `diff.ts` output stays unchanged. See [Multi-Engine Contract](./engines.md).
 - `src-main/preload.ts` is the only supported renderer-to-main bridge. It exposes the typed `SqlDiffApi` as `window.sqldiff`; renderer modules must not import `ipcRenderer` directly.
 - `src-main/connection.ts` owns transport and resource lifetime. `createMysqlPool` creates pools, while callers close them. `ensureTunnel` owns the per-node SSH cache and `main.ts` invokes `closeAll` from its `before-quit` hook (the hook starts the async close but does not await it).
 - `src-main/metadata.ts`, `data-fetch.ts`, `grants.ts`, and the `connection.ts` ping helpers own read-only SQL execution. Comparison policy belongs in `src-core` or the run orchestrators, not in SQL string construction. `grants.ts` is a probe, not a policy: it executes one fixed statement and hands the result to the pure `src-core/visibility.ts` parser.

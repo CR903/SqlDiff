@@ -4,6 +4,7 @@
 import { format } from 'sql-formatter';
 import { toExportSql } from '../src-core/compare';
 import type { DiffItem } from '../src-core/types';
+import type { Engine } from '../src-core/engine';
 import type { SqlDiffApi } from '../src-main/preload';
 
 function ipc(): SqlDiffApi | null {
@@ -15,12 +16,15 @@ function ipc(): SqlDiffApi | null {
   }
 }
 
-/** sql-formatter 本地格式化；失败/空串时原样返回（不阻塞展示）。 */
-export function formatSqlSafe(sql: string): string {
+/** sql-formatter 本地格式化（按引擎选方言：postgres → postgresql，其余 mysql）；失败/空串时原样返回。 */
+export function formatSqlSafe(sql: string, engine: Engine = 'mysql'): string {
   const text = sql ?? '';
   if (!text.trim()) return text;
   try {
-    return format(text, { language: 'mysql', keywordCase: 'upper' });
+    return format(text, {
+      language: engine === 'postgres' ? 'postgresql' : 'mysql',
+      keywordCase: 'upper',
+    });
   } catch {
     return text;
   }
@@ -36,9 +40,9 @@ export function exceedsClipboardLimit(text: string, limit = CLIPBOARD_COPY_MAX_C
 /** 导出/复制文本：头注释（A/B/时间）+ DROP→CREATE→CHANGE 顺序（items 应已排序，函数内再排保底）。 */
 export function buildExportText(
   items: DiffItem[],
-  opts: { aName?: string; bName?: string; at?: string } = {},
+  opts: { aName?: string; bName?: string; at?: string; engine?: Engine } = {},
 ): string {
-  const withFormatted = items.map((it) => ({ ...it, sql: formatSqlSafe(it.sql) }));
+  const withFormatted = items.map((it) => ({ ...it, sql: formatSqlSafe(it.sql, opts.engine) }));
   return toExportSql(withFormatted, opts);
 }
 

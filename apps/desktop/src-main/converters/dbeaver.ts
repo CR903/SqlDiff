@@ -1,7 +1,10 @@
 import type { NodeMeta } from '../../src-core/types';
+import { isEngine, resolveEngine } from '../../src-core/engine';
 
 const DBEAVER_PROVIDER = 'mysql';
 const DBEAVER_DRIVER = 'mysql8';
+const DBEAVER_PG_PROVIDER = 'postgresql';
+const DBEAVER_PG_DRIVER = 'postgres-jdbc';
 const CONNECTION_ID_PREFIX = 'sqldiff-';
 
 export const DBEAVER_EXPORT_FILE_NAME = 'data-sources-sqldiff.json';
@@ -20,9 +23,12 @@ export interface DBeaverSshTunnel {
   };
 }
 
+export type DBeaverProvider = typeof DBEAVER_PROVIDER | typeof DBEAVER_PG_PROVIDER;
+export type DBeaverDriver = typeof DBEAVER_DRIVER | typeof DBEAVER_PG_DRIVER;
+
 export interface DBeaverConnection {
-  provider: typeof DBEAVER_PROVIDER;
-  driver: typeof DBEAVER_DRIVER;
+  provider: DBeaverProvider;
+  driver: DBeaverDriver;
   name: string;
   'save-password': false;
   configuration: {
@@ -72,6 +78,9 @@ function assertExportNode(value: unknown, index: number): asserts value is NodeM
   }
   if (!isValidPort(value.port)) {
     throw new Error('dbeaver: 节点端口须为 1-65535 的整数');
+  }
+  if (value.engine !== undefined && !isEngine(value.engine)) {
+    throw new Error('dbeaver: 节点 engine 非法');
   }
   if (!isRecord(value.ssh)) {
     throw new Error('dbeaver: 节点 SSH 配置格式非法');
@@ -156,9 +165,10 @@ export function buildDBeaverDocument(nodes: readonly NodeMeta[]): {
   const connections: Record<string, DBeaverConnection> = {};
   const warnings: string[] = [];
   for (const node of sorted) {
+    const isPostgres = resolveEngine(node) === 'postgres';
     const connection: DBeaverConnection = {
-      provider: DBEAVER_PROVIDER,
-      driver: DBEAVER_DRIVER,
+      provider: isPostgres ? DBEAVER_PG_PROVIDER : DBEAVER_PROVIDER,
+      driver: isPostgres ? DBEAVER_PG_DRIVER : DBEAVER_DRIVER,
       name: node.alias,
       'save-password': false,
       configuration: {

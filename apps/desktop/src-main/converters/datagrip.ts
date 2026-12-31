@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { NodeMeta } from '../../src-core/types';
+import { isEngine, resolveEngine, type Engine } from '../../src-core/engine';
 
 // SqlDiff → DataGrip 三件套 XML 导出（dataSources.xml + dataSources.local.xml + sshConfigs.xml）。
 // 与 ./dbeaver.ts 同层：拓扑优先、无秘密、字节稳定。
@@ -13,8 +14,40 @@ const DATA_SOURCE_LOCAL_COMPONENT = 'dataSourceStorageLocal';
 const SSH_CONFIG_COMPONENT = 'SshConfigs';
 const DATAGRIP_DRIVER_REF = 'mysql.8';
 const DATAGRIP_JDBC_DRIVER = 'com.mysql.cj.jdbc.Driver';
+const DATAGRIP_MARIADB_DRIVER_REF = 'mariadb';
+const DATAGRIP_MARIADB_JDBC_DRIVER = 'org.mariadb.jdbc.Driver';
+const DATAGRIP_PG_DRIVER_REF = 'postgresql';
+const DATAGRIP_PG_JDBC_DRIVER = 'org.postgresql.Driver';
 const DATAGRIP_WORKING_DIR = '$ProjectFileDir$';
 const DATAGRIP_SECRET_STORAGE = 'master_key';
+
+interface DatagripDriverSpec {
+  driverRef: string;
+  jdbcDriver: string;
+  jdbcScheme: string;
+}
+
+function driverSpec(engine: Engine): DatagripDriverSpec {
+  if (engine === 'postgres') {
+    return {
+      driverRef: DATAGRIP_PG_DRIVER_REF,
+      jdbcDriver: DATAGRIP_PG_JDBC_DRIVER,
+      jdbcScheme: 'postgresql',
+    };
+  }
+  if (engine === 'mariadb') {
+    return {
+      driverRef: DATAGRIP_MARIADB_DRIVER_REF,
+      jdbcDriver: DATAGRIP_MARIADB_JDBC_DRIVER,
+      jdbcScheme: 'mariadb',
+    };
+  }
+  return {
+    driverRef: DATAGRIP_DRIVER_REF,
+    jdbcDriver: DATAGRIP_JDBC_DRIVER,
+    jdbcScheme: 'mysql',
+  };
+}
 
 // RFC 4122 §6 命名空间 UUID（v5 用）：从任意名字派生确定 UUID，跨进程/跨运行稳定。
 const NS_SQLDIFF_DS = '6ba7b811-9dad-11d1-80b4-00c04fd430c8'; // URL namespace（RFC 4122 保留）
@@ -119,6 +152,9 @@ function assertExportNode(value: unknown, index: number): asserts value is NodeM
   }
   if (!isValidPort(value.port)) {
     throw new Error('datagrip: 节点端口须为 1-65535 的整数');
+  }
+  if (value.engine !== undefined && !isEngine(value.engine)) {
+    throw new Error('datagrip: 节点 engine 非法');
   }
   if (!isRecord(value.ssh)) {
     throw new Error('datagrip: 节点 SSH 配置格式非法');
@@ -225,6 +261,7 @@ export function buildDatagripDocuments(nodes: readonly NodeMeta[]): {
     port: number;
     database: string;
     user: string;
+    driver: DatagripDriverSpec;
     sshConfigId: string | null;
   }> = [];
   const sshConfigs = new Map<string, SshConfigEntry>();
@@ -238,6 +275,7 @@ export function buildDatagripDocuments(nodes: readonly NodeMeta[]): {
       port: number;
       database: string;
       user: string;
+      driver: DatagripDriverSpec;
       sshConfigId: string | null;
     } = {
       uuid,
@@ -246,6 +284,7 @@ export function buildDatagripDocuments(nodes: readonly NodeMeta[]): {
       port: node.port,
       database: node.database,
       user: node.user,
+      driver: driverSpec(resolveEngine(node)),
       sshConfigId: null,
     };
 
@@ -298,10 +337,10 @@ export function buildDatagripDocuments(nodes: readonly NodeMeta[]): {
   for (const ds of dataSources) {
     dataSourcesLines.push(
       `    <data-source name="${escapeAttr(ds.name)}" source="LOCAL" uuid="${ds.uuid}">`,
-      `      <driver-ref>${escapeText(DATAGRIP_DRIVER_REF)}</driver-ref>`,
+      `      <driver-ref>${escapeText(ds.driver.driverRef)}</driver-ref>`,
       `      <synchronize>true</synchronize>`,
-      `      <jdbc-driver>${escapeText(DATAGRIP_JDBC_DRIVER)}</jdbc-driver>`,
-      `      <jdbc-url>jdbc:mysql://${escapeText(ds.host)}:${ds.port}/${escapeText(ds.database)}</jdbc-url>`,
+      `      <jdbc-driver>${escapeText(ds.driver.jdbcDriver)}</jdbc-driver>`,
+      `      <jdbc-url>jdbc:${ds.driver.jdbcScheme}://${escapeText(ds.host)}:${ds.port}/${escapeText(ds.database)}</jdbc-url>`,
       `      <working-dir>${escapeText(DATAGRIP_WORKING_DIR)}</working-dir>`,
       `    </data-source>`,
     );

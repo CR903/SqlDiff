@@ -8,7 +8,13 @@
 
 import type { DataRow } from '../src-core/data-diff';
 import { DEFAULT_BATCH_ROWS, DEFAULT_ROW_THRESHOLD } from '../src-core/data-options';
-import { escapeIdent, rowsOf, type DbQueryable } from './metadata';
+import type { SqlDialect } from '../src-core/engine';
+import {
+  buildCountSql,
+  buildPageSql,
+  buildPkRangeWhereSql,
+} from '../src-core/dialects/sql';
+import { rowsOf, type DbQueryable } from './metadata';
 
 /** 默认分页批量（R2：默认 1000，可配置；正典见 src-core/data-options）。 */
 export { DEFAULT_BATCH_ROWS };
@@ -30,25 +36,22 @@ export class DataThresholdError extends Error {
   }
 }
 
-function orderBy(pk: readonly string[]): string {
-  return pk.map((c) => `${escapeIdent(c)} ASC`).join(', ');
-}
-
-/** 复合主键范围条件：`(a,b) > (?,?)`；单主键退化为 `` `id` > ? ``。 */
-export function buildPkRangeWhere(pk: readonly string[]): string {
-  if (pk.length === 1) return `${escapeIdent(pk[0])} > ?`;
-  const cols = pk.map((c) => escapeIdent(c)).join(',');
-  const holders = pk.map(() => '?').join(',');
-  return `(${cols}) > (${holders})`;
+/** 复合主键范围条件：mysql `` `id` > ? `` / ``(`a`,`b`) > (?,?)``；postgres `"id" > $1` / `("a","b") > ($1,$2)`。 */
+export function buildPkRangeWhere(pk: readonly string[], dialect: SqlDialect = 'mysql'): string {
+  return buildPkRangeWhereSql(dialect, pk);
 }
 
 function normBatch(batch: number | undefined): number {
   return Number.isInteger(batch) && (batch as number) > 0 ? (batch as number) : DEFAULT_BATCH_ROWS;
 }
 
-/** 单表行数（只读 COUNT(*)）。 */
-export async function getRowCount(db: DbQueryable, table: string): Promise<number> {
-  const rows = rowsOf(await db.query(`SELECT COUNT(*) AS cnt FROM ${escapeIdent(table)}`));
+/** 单表行数（只读 COUNT(*)；PostgreSQL 为 `COUNT(*)::bigint`）。 */
+export async function getRowCount(
+  db: DbQueryable,
+  table: string,
+  dialect: SqlDialect = 'mysql',
+): Promise<number> {
+  const rows = rowsOf(await db.query(buildCountSql(dialect, table)));
   const v = rows[0]?.['cnt'];
   if (typeof v === 'number') return v;
   if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v);
@@ -72,13 +75,11 @@ export async function fetchPageByPK(
   pk: readonly string[],
   lastKey: readonly unknown[] | null,
   batch = DEFAULT_BATCH_ROWS,
+  dialect: SqlDialect = 'mysql',
 ): Promise<DataPage> {
   if (pk.length === 0) throw new Error(`fetchPageByPK: 表 ${table} 缺少主键，无法范围分页`);
   const n = normBatch(batch);
-  const where =
-    lastKey && lastKey.length === pk.length ? ` WHERE ${buildPkRangeWhere(pk)}` : '';
-  const sql = `SELECT * FROM ${escapeIdent(table)}${where} ORDER BY ${orderBy(pk)} LIMIT ${n}`;
-  const params = lastKey && lastKey.length === pk.length ? [...lastKey] : [];
+  const { sql, params } = buildPageSql(dialect, table, pk, lastKey, n);
   const rows = rowsOf(await db.query(sql, params)) as DataRow[];
   if (rows.length === 0) return { rows: [], nextKey: null };
   return { rows, nextKey: pk.map((c) => rows[rows.length - 1][c]) };
@@ -92,6 +93,8 @@ export interface FetchAllOptions {
   confirm?: boolean;
   signal?: AbortSignal;
   onProgress?: (fetched: number, total: number) => void;
+  /** 方言族（默认 mysql；PostgreSQL 用双引号 / `COUNT(*)::bigint` / `$n` 占位）。 */
+  dialect?: SqlDialect;
 }
 
 function throwIfAborted(signal: AbortSignal | undefined, table: string): void {
@@ -115,7 +118,8 @@ export async function fetchAllByPK(
     Number.isInteger(opts.threshold) && (opts.threshold as number) > 0
       ? (opts.threshold as number)
       : DEFAULT_ROW_THRESHOLD;
-  const total = await getRowCount(db, table);
+  const dialect = opts.dialect ?? 'mysql';
+  const total = await getRowCount(db, table, dialect);
   if (total > threshold && opts.confirm !== true) {
     throw new DataThresholdError(table, total, threshold);
   }
@@ -124,7 +128,7 @@ export async function fetchAllByPK(
   opts.onProgress?.(0, total);
   for (;;) {
     throwIfAborted(opts.signal, table);
-    const page = await fetchPageByPK(db, table, pk, lastKey, n);
+    const page = await fetchPageByPK(db, table, pk, lastKey, n, dialect);
     if (page.rows.length === 0) break;
     out.push(...page.rows);
     lastKey = page.nextKey;

@@ -10,7 +10,7 @@
 
 import type { ChangeType, StmtAspect, Verb } from './types';
 
-const RE_DROP = /\bDROP\s+(TABLE|PROCEDURE|FUNCTION|VIEW|INDEX|COLUMN|PRIMARY)\b/i;
+const RE_DROP = /\bDROP\s+(TABLE|PROCEDURE|FUNCTION|VIEW|INDEX|COLUMN|PRIMARY|CONSTRAINT)\b/i;
 const RE_CREATE = /\bCREATE\b/i;
 const RE_CREATE_OR_REPLACE = /\bCREATE\s+OR\s+REPLACE\b/i;
 
@@ -27,9 +27,10 @@ export function classify(sql: string): ChangeType {
 }
 
 const RE_ASPECT_PRIMARY = /\bPRIMARY\s+KEY\b/i;
-const RE_ASPECT_INDEX_ADD = /\bADD\s+(UNIQUE\s+|FULLTEXT\s+|SPATIAL\s+)?(INDEX|KEY)\b/i;
+const RE_ASPECT_INDEX_ADD =
+  /\bADD\s+(UNIQUE\s+|FULLTEXT\s+|SPATIAL\s+)?(INDEX|KEY)\b|\bCREATE\s+(?:UNIQUE\s+)?INDEX\b|\bADD\s+CONSTRAINT\b[\s\S]*?\bUNIQUE\b/i;
 const RE_ASPECT_INDEX_DROP = /\bDROP\s+(INDEX|KEY)\b/i;
-const RE_ASPECT_COLUMN = /\b(ADD|DROP|CHANGE|MODIFY)\s+COLUMN\b/i;
+const RE_ASPECT_COLUMN = /\b(ADD|DROP|CHANGE|MODIFY)\s+COLUMN\b|\bALTER\s+COLUMN\b/i;
 const RE_ASPECT_TABLE = /\b(CREATE|DROP)\s+TABLE\b/i;
 
 /**

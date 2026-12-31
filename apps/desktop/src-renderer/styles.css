@@ -299,7 +299,8 @@ kbd { background: var(--bg-elevated); border: 1px solid var(--border-control); b
 .slot.filled { border-style: solid; border-color: var(--accent); }
 .slot-label { font-size: 11px; font-weight: 700; letter-spacing: 0.05em; color: var(--accent-strong); }
 .slot-body { font-size: 13px; color: var(--text-dim); margin-top: 4px; }
-.slot-node { font-weight: 700; color: var(--text); }
+.slot-node { font-weight: 700; color: var(--text); display: inline-flex; align-items: center; gap: 6px; }
+.slot-node-engine { flex: none; padding: 1px 5px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-muted); font-size: 10px; font-weight: 500; }
 .slot-node-sub { font-size: 11px; color: var(--text-muted); font-family: Menlo, Consolas, monospace; }
 .slot-actions { display: flex; flex-direction: column; gap: 6px; justify-content: center; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: var(--bg-elevated); border: 1px solid var(--border-control); color: var(--text); border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
@@ -311,6 +312,7 @@ kbd { background: var(--bg-elevated); border: 1px solid var(--border-control); b
 .scope-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; flex-wrap: wrap; font-size: 13px; }
 .scope-row .btn-primary { margin-left: auto; }
 .compare-meta { font-size: 11px; color: var(--text-dim); margin-top: 6px; }
+.compare-engine-warn { margin-top: 8px; padding: 6px 10px; border: 1px solid var(--warning-border); border-radius: 8px; background: var(--warning-bg); color: var(--warning-text); font-size: 12px; }
 
 /* 对比配置区收起/展开：圆弧按钮固定在卡片底部居中，主体高度过渡 + 卡片/内容回弹动画 */
 .compare-card { position: relative; padding-bottom: 12px; margin-bottom: 20px; transform-origin: top center; }
@@ -613,6 +615,7 @@ button.data-status-row:disabled { opacity: 0.45; cursor: not-allowed; }
 .node-row:hover .node-row-border-rect, .node-row:focus-within .node-row-border-rect { stroke-dashoffset: 0; }
 .node-row-icon { flex: none; display: inline-flex; color: var(--accent-strong); }
 .node-row-alias { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--text); }
+.node-row-engine { flex: none; padding: 1px 5px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-soft, transparent); color: var(--text-muted); font-size: 10px; line-height: 1.4; white-space: nowrap; }
 .node-row-star-mark { flex: none; color: var(--star); font-size: 11px; }
 .node-status-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); box-shadow: 0 0 0 2px color-mix(in srgb, var(--text-faint) 18%, transparent); transition: opacity 0.15s ease; }
 .node-status-dot.ok { background: var(--success); box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 18%, transparent); }

@@ -50,6 +50,17 @@ import { SettingsDrawer, type SettingsSection } from './settings-drawer';
 import { SyncSettingsPanel } from './sync-settings-panel';
 import { UpdateDialog, UpdateSettingsPanel } from './update-settings-panel';
 import type { CompareRequest, CompareResult, CoverageReason, DataTableStatus, DiffItem, ExcludedObject, HistoryEntry, NodeGroup, NodeMeta, ObjectType, ResultSource, ReviewManifest, SecretBundle } from '../src-core/types';
+import {
+  DEFAULT_ENGINE,
+  ENGINES,
+  crossEngineMessage,
+  defaultPortForEngineChange,
+  engineDefaultPort,
+  engineLabel,
+  isSameEngine,
+  resolveEngine,
+  type Engine,
+} from '../src-core/engine';
 import { sanitizeIpcError } from '../src-core/ipc-error';
 import { visibleNodes } from './node-filter';
 import {
@@ -179,7 +190,9 @@ function NodeInfoPopover({
     setPos({ left, top });
   }, [rect, node, group, latency]);
 
-  const url = `mysql://${node.user}@${node.host}:${node.port}/${node.database}`;
+  const engine = resolveEngine(node);
+  const scheme = engine === 'postgres' ? 'postgresql' : engine === 'mariadb' ? 'mariadb' : 'mysql';
+  const url = `${scheme}://${node.user}@${node.host}:${node.port}/${node.database}`;
   return createPortal(
     <div
       ref={ref}
@@ -219,7 +232,7 @@ function NodeInfoPopover({
       </div>
       <div className="node-info-row">
         <span>类型</span>
-        <span>MySQL</span>
+        <span>{engineLabel(engine)}</span>
       </div>
       <div className="node-info-row">
         <span>分组</span>
@@ -354,6 +367,9 @@ function NodeCard({
           <Database size={14} />
         </span>
         <span className="node-row-alias">{node.alias}</span>
+        <span className="node-row-engine" title={engineLabel(resolveEngine(node))}>
+          {engineLabel(resolveEngine(node))}
+        </span>
         {node.star && (
           <span className="node-row-star-mark" title="已收藏">
             ★
@@ -1054,7 +1070,10 @@ function Slot({
       <div className="slot-body">
         {node ? (
           <>
-            <div className="slot-node">{node.alias}</div>
+            <div className="slot-node">
+              {node.alias}
+              <span className="slot-node-engine">{engineLabel(resolveEngine(node))}</span>
+            </div>
             <div className="slot-node-sub">
               {node.host} · {node.database}
             </div>
@@ -1191,6 +1210,10 @@ function CompareSlots({
   const nodeB = nodes.find((n) => n.id === slotB) ?? null;
   const aliasA = nodeA?.alias ?? '未选 A';
   const aliasB = nodeB?.alias ?? '未选 B';
+  const crossEngineMsg =
+    nodeA && nodeB && !isSameEngine(resolveEngine(nodeA), resolveEngine(nodeB))
+      ? crossEngineMessage(resolveEngine(nodeA), resolveEngine(nodeB))
+      : null;
   const groupA = resolveNodeGroup(nodeA?.group, groups);
   const groupB = resolveNodeGroup(nodeB?.group, groups);
   const [hoveredScenario, setHoveredScenario] = useState<{ scenario: Scenario; rect: DOMRect } | null>(null);
@@ -1281,6 +1304,11 @@ function CompareSlots({
             <div className="progress" role="progressbar" aria-label="对比进度">
               <div className="progress-fill" style={{ width: `${Math.max(4, progressPct)}%` }} />
               <span className="progress-text">{progress || '对比中…'}</span>
+            </div>
+          )}
+          {crossEngineMsg && (
+            <div className="compare-engine-warn" role="alert">
+              {crossEngineMsg}
             </div>
           )}
           {lastComboText && <div className="compare-meta">上次：{lastComboText}</div>}
@@ -1673,6 +1701,7 @@ function TaskCard({
   bName,
   aGroup,
   bGroup,
+  engine = DEFAULT_ENGINE,
   canReview,
   preflightReport,
   preflightRunning,
@@ -1693,6 +1722,7 @@ function TaskCard({
   bName: string;
   aGroup: NodeGroup;
   bGroup: NodeGroup;
+  engine?: Engine;
   canReview: boolean;
   preflightReport?: PreflightReport;
   preflightRunning: boolean;
@@ -1725,8 +1755,9 @@ function TaskCard({
       aName,
       bName,
       at: new Date().toISOString(),
+      engine,
     });
-  }, [items, shownCount, aName, bName]);
+  }, [items, shownCount, aName, bName, engine]);
   const highlighted = useMemo(() => highlightSql(previewText), [previewText]);
   const maxRisk = items.some((it) => it.risk === 'high')
     ? 'high'
@@ -1745,7 +1776,7 @@ function TaskCard({
       return;
     }
     try {
-      const fullText = buildExportText(items, { aName, bName, at: new Date().toISOString() });
+      const fullText = buildExportText(items, { aName, bName, at: new Date().toISOString(), engine });
       const outcome = await saveTextFile(
         `sqldiff_${card.rule.object}_${card.rule.action}_${Date.now()}.sql`,
         fullText,
@@ -1768,7 +1799,7 @@ function TaskCard({
       onToast('该任务卡暂无可复制的 SQL');
       return;
     }
-    const fullText = buildExportText(items, { aName, bName, at: new Date().toISOString() });
+    const fullText = buildExportText(items, { aName, bName, at: new Date().toISOString(), engine });
     if (exceedsClipboardLimit(fullText)) {
       const kb = Math.ceil(fullText.length / 1024);
       const goExport = window.confirm(
@@ -1951,6 +1982,7 @@ function ScenarioTaskBoard({
   bName,
   aGroup,
   bGroup,
+  engine = DEFAULT_ENGINE,
   notice,
   onReview,
   onShowRisk,
@@ -1972,6 +2004,7 @@ function ScenarioTaskBoard({
   bName: string;
   aGroup: NodeGroup;
   bGroup: NodeGroup;
+  engine?: Engine;
   notice: string | null;
   onReview: (card: ScenarioTaskCard) => void;
   onShowRisk: (card: ScenarioTaskCard) => void;
@@ -2038,6 +2071,7 @@ function ScenarioTaskBoard({
                     bName={bName}
                     aGroup={aGroup}
                     bGroup={bGroup}
+                    engine={engine}
                     canReview={canReview}
                     preflightReport={report}
                     preflightRunning={preflightRunningKey === card.key}
@@ -2077,6 +2111,7 @@ function TaskCardFullscreenModal({
   bName,
   aGroup,
   bGroup,
+  engine = DEFAULT_ENGINE,
   resultSource,
   lastCompareRequest,
   comparing,
@@ -2098,6 +2133,7 @@ function TaskCardFullscreenModal({
   bName: string;
   aGroup: NodeGroup;
   bGroup: NodeGroup;
+  engine?: Engine;
   resultSource: ResultSource | null;
   lastCompareRequest: CompareRequest | null;
   comparing: boolean;
@@ -2156,6 +2192,7 @@ function TaskCardFullscreenModal({
             bName={bName}
             aGroup={aGroup}
             bGroup={bGroup}
+            engine={engine}
             canReview={canReview}
             preflightReport={preflightReport}
             preflightRunning={preflightRunning}
@@ -2824,7 +2861,9 @@ function NodeModal({
   const testDraft = useDesktopStore((s) => s.testDraft);
   const [alias, setAlias] = useState(editing?.alias ?? '');
   const [host, setHost] = useState(editing?.host ?? '127.0.0.1');
-  const [port, setPort] = useState(String(editing?.port ?? 3306));
+  const initialEngine = resolveEngine(editing);
+  const [engine, setEngine] = useState<Engine>(initialEngine);
+  const [port, setPort] = useState(String(editing?.port ?? engineDefaultPort(initialEngine)));
   const [user, setUser] = useState(editing?.user ?? 'root');
   const [password, setPassword] = useState('');
   const [database, setDatabase] = useState(editing?.database ?? '');
@@ -2847,6 +2886,16 @@ function NodeModal({
   const [testMsg, setTestMsg] = useState<string | null>(null);
   const [testOk, setTestOk] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  // 切换引擎：若端口仍是旧引擎默认端口则自动改为新引擎默认端口；自定义端口保持不变。
+  const handleEngineChange = (next: Engine): void => {
+    const parsed = port.trim() === '' ? Number.NaN : Number.parseInt(port.trim(), 10);
+    const nextPort = Number.isFinite(parsed)
+      ? defaultPortForEngineChange(engine, next, parsed)
+      : engineDefaultPort(next);
+    setEngine(next);
+    if (!Number.isFinite(parsed) || nextPort !== parsed) setPort(String(nextPort));
+  };
 
   const collect = (): NodeCreateInput => {
     const numPort = port.trim() === '' ? undefined : Number.parseInt(port.trim(), 10);
@@ -2874,6 +2923,7 @@ function NodeModal({
     return {
       alias: alias.trim(),
       host: host.trim(),
+      engine,
       ...(numPort !== undefined ? { port: numPort } : {}),
       user: user.trim(),
       database: database.trim(),
@@ -2904,7 +2954,8 @@ function NodeModal({
         id: editing?.id ?? 'draft',
         alias: input.alias || '未命名',
         host: input.host || '127.0.0.1',
-        port: input.port ?? 3306,
+        port: input.port ?? engineDefaultPort(input.engine ?? DEFAULT_ENGINE),
+        engine: input.engine ?? DEFAULT_ENGINE,
         user: input.user || 'root',
         database: input.database,
         ...(input.group ? { group: input.group } : {}),
@@ -2970,12 +3021,32 @@ function NodeModal({
             <input className="form-input" value={alias} onChange={(e) => setAlias(e.target.value)} placeholder="prod-主库" />
           </label>
           <label className="form-row">
+            <span>引擎</span>
+            <select
+              className="form-input"
+              value={engine}
+              onChange={(e) => handleEngineChange(e.target.value as Engine)}
+              aria-label="数据库引擎"
+            >
+              {ENGINES.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="form-row">
             <span>host *</span>
             <input className="form-input mono" value={host} onChange={(e) => setHost(e.target.value)} placeholder="127.0.0.1" />
           </label>
           <label className="form-row">
             <span>port</span>
-            <input className="form-input mono" value={port} onChange={(e) => setPort(e.target.value)} placeholder="3306" />
+            <input
+              className="form-input mono"
+              value={port}
+              onChange={(e) => setPort(e.target.value)}
+              placeholder={String(engineDefaultPort(engine))}
+            />
           </label>
           <label className="form-row">
             <span>user *</span>
@@ -3585,6 +3656,11 @@ export default function App() {
   const aliasOf = (id: string | null): string =>
     nodes.find((n) => n.id === id)?.alias ?? 'db';
 
+  // SQL 格式化方言：优先取上次真实比较的目标节点（B）引擎，否则取当前 B 槽节点。
+  const compareEngine: Engine = lastCompareRequest
+    ? resolveEngine(nodes.find((n) => n.id === lastCompareRequest.bId))
+    : resolveEngine(nodes.find((n) => n.id === slotB));
+
   const restoreHistory = (entry: HistoryEntry): void => {
     if (entry.aId && entry.bId) {
       const ids = new Set(nodes.map((n) => n.id));
@@ -4056,6 +4132,7 @@ export default function App() {
               bName={aliasOf(slotB)}
               aGroup={groupA}
               bGroup={groupB}
+              engine={compareEngine}
               onReview={(card) => void handleOpenReview(card)}
               onRunPreflight={handleRunPreflightCard}
               onExportPreflight={(report) => void handleExportPreflight(report)}
@@ -4202,6 +4279,7 @@ export default function App() {
           bName={aliasOf(slotB)}
           aGroup={groupA}
           bGroup={groupB}
+          engine={compareEngine}
           resultSource={resultSource}
           lastCompareRequest={lastCompareRequest}
           comparing={comparing}

@@ -9,6 +9,7 @@ import type {
   SecretBundle,
   SshConfig,
 } from '../src-core/types';
+import type { Engine } from '../src-core/engine';
 import type { DBeaverExportResult } from './converters/dbeaver';
 import type { DatagripExportResult } from './converters/datagrip';
 import type { PreflightExportResult, PreflightRequest } from './preflight-run';
@@ -65,6 +66,8 @@ export interface NodeCreateInput {
   alias: string;
   host: string;
   port?: number;
+  /** 引擎（缺省 mysql）；主进程校验仅支持 mysql/mariadb/postgres。 */
+  engine?: Engine;
   user: string;
   database: string;
   group?: string;
@@ -162,7 +165,7 @@ export interface SqlDiffApi {
     tables: (aId: string, bId: string) => Promise<DataTableLists>;
   };
   sql: {
-    format: (sql: string) => Promise<string>;
+    format: (sql: string, engine?: Engine) => Promise<string>;
     copy: (text: string) => Promise<boolean>;
   };
   file: {
@@ -260,7 +263,8 @@ const api: SqlDiffApi = {
       ipcRenderer.invoke('data.tables', aId, bId) as Promise<DataTableLists>,
   },
   sql: {
-    format: (sql: string) => ipcRenderer.invoke('sql.format', sql) as Promise<string>,
+    format: (sql: string, engine?: Engine) =>
+      ipcRenderer.invoke('sql.format', sql, engine) as Promise<string>,
     copy: (text: string) => ipcRenderer.invoke('sql.copy', text) as Promise<boolean>,
   },
   file: {

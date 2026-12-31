@@ -223,12 +223,15 @@ export function scenarioObjectOf(item: DiffItem): ScenarioObject {
 
 const RE_DROP_COLUMN = /\bDROP\s+COLUMN\b/i;
 const RE_ADD_COLUMN = /\bADD\s+COLUMN\b/i;
-const RE_MODIFY_COLUMN = /\b(CHANGE|MODIFY)\s+COLUMN\b/i;
+const RE_MODIFY_COLUMN = /\b(CHANGE|MODIFY)\s+COLUMN\b|\bALTER\s+COLUMN\b/i;
 const RE_DROP_INDEX = /\bDROP\s+(PRIMARY\s+KEY|INDEX|KEY)\b/i;
 const RE_ADD_INDEX =
-  /\bADD\s+(PRIMARY\s+KEY|(UNIQUE\s+|FULLTEXT\s+|SPATIAL\s+)?(INDEX|KEY))\b/i;
+  /\bADD\s+(PRIMARY\s+KEY|(UNIQUE\s+|FULLTEXT\s+|SPATIAL\s+)?(INDEX|KEY))\b|\bCREATE\s+(?:UNIQUE\s+)?INDEX\b|\bADD\s+CONSTRAINT\b[\s\S]*?\b(?:PRIMARY\s+KEY|UNIQUE)\b/i;
 const RE_CREATE_TABLE = /\bCREATE\s+TABLE\b/i;
 const RE_DROP_TABLE = /\bDROP\s+TABLE\b/i;
+// PostgreSQL 约束（CHECK / FOREIGN KEY）无独立对象枚举：归表级新增/删除。
+const RE_ADD_CONSTRAINT = /\bADD\s+CONSTRAINT\b/i;
+const RE_DROP_CONSTRAINT = /\bDROP\s+CONSTRAINT\b/i;
 
 /**
  * 语句真实动作：
@@ -262,6 +265,8 @@ export function scenarioActionOf(item: DiffItem): ScenarioAction {
   }
   if (RE_CREATE_TABLE.test(sql)) return 'add';
   if (RE_DROP_TABLE.test(sql)) return 'drop';
+  if (RE_ADD_CONSTRAINT.test(sql)) return 'add';
+  if (RE_DROP_CONSTRAINT.test(sql)) return 'drop';
   return actionOfChangeType(item.changeType);
 }
 

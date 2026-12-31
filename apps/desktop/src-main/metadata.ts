@@ -71,6 +71,11 @@ export function rowsOf(result: unknown): Array<Record<string, unknown>> {
   const arr = result as unknown;
   if (Array.isArray(arr) && Array.isArray(arr[0])) return arr[0] as Array<Record<string, unknown>>;
   if (Array.isArray(arr)) return arr as Array<Record<string, unknown>>;
+  // pg QueryResult 形状：{ rows: [...] }（pg 适配器直接回传，无需额外 wrapper）。
+  if (arr && typeof arr === 'object') {
+    const rows = (arr as { rows?: unknown }).rows;
+    if (Array.isArray(rows)) return rows as Array<Record<string, unknown>>;
+  }
   return [];
 }
 
@@ -213,13 +218,19 @@ function isAbortLike(err: unknown): boolean {
  * 误判成 object-missing。未识别形态一律降级 'unknown'，宁可少判不误判；
  * errno 与原始 message 不出此函数。
  */
+// PostgreSQL SQLSTATE：42501 insufficient_privilege / 42P01 undefined_table。
+const PG_PERMISSION_CODES = new Set(['42501']);
+const PG_OBJECT_MISSING_CODES = new Set(['42P01']);
+
 export function classifyCoverageReason(err: unknown): CoverageReason {
   if (isAbortLike(err)) return 'aborted';
   const { errno, code } = errCodes(err);
   if (code !== null && PERMISSION_CODES.has(code)) return 'permission-denied';
   if (errno !== null && PERMISSION_ERRNOS.has(errno)) return 'permission-denied';
+  if (code !== null && PG_PERMISSION_CODES.has(code)) return 'permission-denied';
   if (code !== null && OBJECT_MISSING_CODES.has(code)) return 'object-missing';
   if (errno !== null && OBJECT_MISSING_ERRNOS.has(errno)) return 'object-missing';
+  if (code !== null && PG_OBJECT_MISSING_CODES.has(code)) return 'object-missing';
   return 'unknown';
 }
 

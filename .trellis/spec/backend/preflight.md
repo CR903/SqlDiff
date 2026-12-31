@@ -2,6 +2,9 @@
 
 ## 1. 定位与边界
 
+> 引擎适用性（P1-1）：Preflight / 加速建议当前仅支持 **MySQL 与 MariaDB**（且为现有 mysql2 采集/规则路径）。PostgreSQL 在 `supportsPreflight=false`：主进程 `preflight:run` 与渲染层 store 均明确拒绝并提示 `Preflight/加速建议当前仅支持 MySQL 与 MariaDB`，不产出假报告；PostgreSQL 规则与版本矩阵在 P1-7 规划。
+
+
 Preflight 面向「把一次比较得到的 DDL 交给外部执行流程**之前**」的一次性只读检查：它不重复比较、不重跑 diff，只读**目标库 B** 的运行时状态（版本、变量、表规模、索引、复制、授权），并把 `DiffItem.sql` 逐条分类后查在线 DDL 矩阵。输出用「事实 / 推断 / 未知」三段结构承载，避免「默认值伪装为确定」的产品语义风险。
 
 与 `ReviewManifest` 的分工：

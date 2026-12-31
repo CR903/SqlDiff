@@ -9,7 +9,6 @@
 // 首版只读对比、不执行 SQL；失败抛结构化 Error（message 直显 UI）。
 
 import { randomUUID } from 'node:crypto';
-import type { Pool } from 'mysql2/promise';
 import type {
   CompareRequest,
   CompareResult,
@@ -29,12 +28,11 @@ import {
   normalizeScopes,
   postFilterResult,
 } from '../src-core/compare-filter';
+import { crossEngineMessage, engineDialect, isSameEngine, resolveEngine } from '../src-core/engine';
 import { visibilityFor } from '../src-core/visibility';
-import { createMysqlPool } from './connection';
+import { getEngineAdapter, type DbPoolLike } from './engines';
 import { runDataCompare } from './data-run';
-import { assessVisibility } from './grants';
 import {
-  fetchMetadata,
   MAX_CONCURRENCY,
   type DatabaseMetadata,
   type MetadataSnapshot,
@@ -210,21 +208,32 @@ export async function runCompareRequest(
   const nodes = loadNodes(ctx.userDataDir);
   const nodeA = findNodeOrThrow(nodes, aId, 'A');
   const nodeB = findNodeOrThrow(nodes, bId, 'B');
+  const engineA = resolveEngine(nodeA);
+  const engineB = resolveEngine(nodeB);
+  // 跨引擎拒绝：在建立连接/采集之前（避免无谓网络与不可比输出）；renderer 同文案。
+  if (!isSameEngine(engineA, engineB)) {
+    throw new Error(crossEngineMessage(engineA, engineB));
+  }
+  const adapter = getEngineAdapter(engineA);
+  const dialect = engineDialect(engineA);
   const secretA: SecretBundle = ctx.vault.getNodeSecret(aId) ?? {};
   const secretB: SecretBundle = ctx.vault.getNodeSecret(bId) ?? {};
 
-  let poolA: Pool | null = null;
-  let poolB: Pool | null = null;
+  let poolA: DbPoolLike | null = null;
+  let poolB: DbPoolLike | null = null;
   try {
-    [poolA, poolB] = await Promise.all([createMysqlPool(nodeA, secretA), createMysqlPool(nodeB, secretB)]);
-    const dbA = poolA as unknown as Parameters<typeof fetchMetadata>[0];
-    const dbB = poolB as unknown as Parameters<typeof fetchMetadata>[0];
+    [poolA, poolB] = await Promise.all([
+      adapter.createPool(nodeA, secretA),
+      adapter.createPool(nodeB, secretB),
+    ]);
+    const dbA = poolA;
+    const dbB = poolB;
     const [snapA, snapB, visA, visB] = await Promise.all([
-      fetchMetadata(dbA, nodeA.database, { tableFilter, concurrency: MAX_CONCURRENCY }),
-      fetchMetadata(dbB, nodeB.database, { tableFilter, concurrency: MAX_CONCURRENCY }),
-      // 授权探针与元数据拉取并发（多一次往返，不串行拖慢比较）。只读当前用户自身授权。
-      assessVisibility(dbA),
-      assessVisibility(dbB),
+      adapter.fetchMetadata(dbA, nodeA, { tableFilter, concurrency: MAX_CONCURRENCY }),
+      adapter.fetchMetadata(dbB, nodeB, { tableFilter, concurrency: MAX_CONCURRENCY }),
+      // 授权探针与元数据拉取并发（多一次往返，不串行拖慢比较）。
+      adapter.assessVisibility(dbA, nodeA),
+      adapter.assessVisibility(dbB, nodeB),
     ]);
     const rawA = snapA.meta;
     const rawB = snapB.meta;
@@ -237,8 +246,8 @@ export async function runCompareRequest(
       a: nodeA.database,
       b: nodeB.database,
     });
-    // compareRun 目标库用户名用于 DEFINER 归一（B 为待升级目标）。
-    const base = compareRun(narrowed.a, narrowed.b, { targetUser: nodeB.user });
+    // compareRun 目标库用户名用于 DEFINER 归一（B 为待升级目标）；方言按引擎选择。
+    const base = compareRun(narrowed.a, narrowed.b, { targetUser: nodeB.user, dialect });
     const result = postFilterResult(base.items, scopes, tableFilter);
     // 边界层显式标注来源（core 内无法判定）；覆盖报告在结构 diff 之后再附加，
     // 因为 postFilterResult 按 scopes/tableFilter 裁过 items。
@@ -254,6 +263,7 @@ export async function runCompareRequest(
       const pairs = resolveDataPairs(req, rawA.tables, rawB.tables);
       const data = await runDataCompare(aId, bId, pairs, {
         ctx,
+        dialect,
         batchRows: req.dataOptions?.batchRows,
         insertBatch: req.dataOptions?.insertBatch,
         threshold: req.dataOptions?.threshold,

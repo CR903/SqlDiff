@@ -6,9 +6,9 @@
 // - 拉取/比对异常 -> error，不中断；用户取消（ABORTED）则整体抛出。
 // 全程只读：仅 SELECT + SHOW CREATE，生成的 DML 不执行。
 
-import type { Pool } from 'mysql2/promise';
 import { diffDataRows } from '../src-core/data-diff';
-import { qualifyIdentity } from '../src-core/data-pk';
+import { qualifyIdentity, qualifyPgIdentity } from '../src-core/data-pk';
+import { crossEngineMessage, engineDialect, isSameEngine, resolveEngine, type SqlDialect } from '../src-core/engine';
 import type {
   ChangeType,
   DataTablePair,
@@ -20,7 +20,7 @@ import type {
   RiskLevel,
   SecretBundle,
 } from '../src-core/types';
-import { createMysqlPool } from './connection';
+import { getEngineAdapter, type DbPoolLike } from './engines';
 import { DataThresholdError, fetchAllByPK, getRowCount } from './data-fetch';
 import { showCreateTable, type DbQueryable } from './metadata';
 import { loadNodes } from './store-json';
@@ -32,6 +32,8 @@ export interface DataRunContext {
 }
 
 export interface DataRunOptions {
+  /** 方言族（默认由节点引擎推导；显式传入时与节点引擎一致，主进程内部使用）。 */
+  dialect?: SqlDialect;
   batchRows?: number;
   insertBatch?: number;
   threshold?: number;
@@ -88,9 +90,11 @@ async function ddlOf(
   db: DbQueryable,
   cache: Record<string, string | null> | undefined,
   table: string,
+  fallback?: () => Promise<string | null>,
 ): Promise<string | null> {
   if (cache && Object.prototype.hasOwnProperty.call(cache, table)) return cache[table];
   try {
+    if (fallback) return await fallback();
     return await showCreateTable(db, table);
   } catch {
     return null;
@@ -128,9 +132,11 @@ export function decideIdentity(
   ddlB: string | null,
   a: string,
   b: string,
+  dialect: SqlDialect = 'mysql',
 ): IdentityDecision {
-  const idA = qualifyIdentity(ddlA);
-  const idB = qualifyIdentity(ddlB);
+  const qualify = dialect === 'postgres' ? qualifyPgIdentity : qualifyIdentity;
+  const idA = qualify(ddlA);
+  const idB = qualify(ddlB);
   if (idA.kind === 'none' || idB.kind === 'none') {
     const missing = [
       idA.kind === 'none' ? `A.${a}（${idA.reason}）` : null,
@@ -164,28 +170,36 @@ export function decideIdentity(
   };
 }
 
+interface RunSingleTableOptions extends DataRunOptions {
+  dialect: SqlDialect;
+  /** PostgreSQL DDL 缓存未命中时的单表回落（MySQL 走 SHOW CREATE）。 */
+  ddlFallbackA?: () => Promise<string | null>;
+  ddlFallbackB?: () => Promise<string | null>;
+}
+
 /** 单表跑 fetch + diff（抛 ABORTED 外的异常由调用方记 error）。 */
 async function runSingleTable(
   dbA: DbQueryable,
   dbB: DbQueryable,
   pair: DataTablePair,
-  opts: DataRunOptions,
+  opts: RunSingleTableOptions,
   emit: (status: DataTableStatus) => void,
 ): Promise<{ items: DiffItem[]; status: DataTableStatus }> {
   const base: DataTableStatus = { a: pair.a, b: pair.b, status: 'running' };
   emit({ ...base });
   const items: DiffItem[] = [];
+  const dialect: SqlDialect = opts.dialect ?? 'mysql';
 
   const [ddlA, ddlB] = await Promise.all([
-    ddlOf(dbA, opts.ddlCacheA, pair.a),
-    ddlOf(dbB, opts.ddlCacheB, pair.b),
+    ddlOf(dbA, opts.ddlCacheA, pair.a, opts.ddlFallbackA),
+    ddlOf(dbB, opts.ddlCacheB, pair.b, opts.ddlFallbackB),
   ]);
-  const decision = decideIdentity(ddlA, ddlB, pair.a, pair.b);
+  const decision = decideIdentity(ddlA, ddlB, pair.a, pair.b, dialect);
   if (!decision.ok && decision.skipped) {
     // R1：无可用行身份（无 PK、无全非空 UNIQUE、可空 UNIQUE）-> 跳过行级 diff，只给行数差异。
     const [countA, countB] = await Promise.all([
-      getRowCount(dbA, pair.a).catch(() => undefined),
-      getRowCount(dbB, pair.b).catch(() => undefined),
+      getRowCount(dbA, pair.a, dialect).catch(() => undefined),
+      getRowCount(dbB, pair.b, dialect).catch(() => undefined),
     ]);
     const status: DataTableStatus = {
       ...base,
@@ -216,6 +230,7 @@ async function runSingleTable(
       threshold: opts.threshold,
       confirm: opts.confirmOverThreshold,
       signal: opts.signal,
+      dialect,
       onProgress: (fetched, total) => opts.onFetchProgress?.(displayName(pair.a, pair.b), 'A', fetched, total),
     }),
     fetchAllByPK(dbB, pair.b, pk, {
@@ -223,10 +238,11 @@ async function runSingleTable(
       threshold: opts.threshold,
       confirm: opts.confirmOverThreshold,
       signal: opts.signal,
+      dialect,
       onProgress: (fetched, total) => opts.onFetchProgress?.(displayName(pair.a, pair.b), 'B', fetched, total),
     }),
   ]);
-  const diff = diffDataRows(rowsA, rowsB, pk, pair.b, opts.insertBatch);
+  const diff = diffDataRows(rowsA, rowsB, pk, pair.b, opts.insertBatch, dialect);
   diff.inserts.forEach((sql, i) => items.push(makeItem(pair, 'INSERT', i, sql)));
   diff.deletes.forEach((sql, i) => items.push(makeItem(pair, 'DELETE', i, sql)));
   diff.updates.forEach((sql, i) => items.push(makeItem(pair, 'UPDATE', i, sql)));
@@ -268,15 +284,37 @@ export async function runDataCompare(
   const nodes = loadNodes(ctx.userDataDir);
   const nodeA = findNodeOrThrow(nodes, aId, 'A');
   const nodeB = findNodeOrThrow(nodes, bId, 'B');
+  const engineA = resolveEngine(nodeA);
+  const engineB = resolveEngine(nodeB);
+  if (!isSameEngine(engineA, engineB)) {
+    throw new Error(crossEngineMessage(engineA, engineB));
+  }
+  const adapter = getEngineAdapter(engineA);
+  const dialect: SqlDialect = rest.dialect ?? engineDialect(engineA);
   const secretA: SecretBundle = ctx.vault.getNodeSecret(aId) ?? {};
   const secretB: SecretBundle = ctx.vault.getNodeSecret(bId) ?? {};
 
-  let poolA: Pool | null = null;
-  let poolB: Pool | null = null;
+  let poolA: DbPoolLike | null = null;
+  let poolB: DbPoolLike | null = null;
   try {
-    [poolA, poolB] = await Promise.all([createMysqlPool(nodeA, secretA), createMysqlPool(nodeB, secretB)]);
-    const dbA = poolA as unknown as DbQueryable;
-    const dbB = poolB as unknown as DbQueryable;
+    const [createdA, createdB] = await Promise.all([
+      adapter.createPool(nodeA, secretA),
+      adapter.createPool(nodeB, secretB),
+    ]);
+    poolA = createdA;
+    poolB = createdB;
+    const dbA = createdA as unknown as DbQueryable;
+    const dbB = createdB as unknown as DbQueryable;
+    const pgFallback =
+      dialect === 'postgres'
+        ? (pool: DbPoolLike, node: NodeMeta, table: string) =>
+            async (): Promise<string | null> => {
+              const snap = await adapter.fetchMetadata(pool, node, { tableFilter: table });
+              return Object.prototype.hasOwnProperty.call(snap.meta.tables, table)
+                ? snap.meta.tables[table]
+                : null;
+            }
+        : null;
     const emit = (s: DataTableStatus): void => {
       const idx = tables.findIndex((t) => t.a === s.a && t.b === s.b);
       if (idx >= 0) tables[idx] = s;
@@ -285,7 +323,16 @@ export async function runDataCompare(
     // 逐表串行（大表内存峰值可控；失败表记 error 不中断，取消则整体抛出）。
     for (const pair of cleanPairs) {
       try {
-        const r = await runSingleTable(dbA, dbB, pair, rest, emit);
+        const r = await runSingleTable(dbA, dbB, pair, {
+          ...rest,
+          dialect,
+          ...(pgFallback
+            ? {
+                ddlFallbackA: pgFallback(createdA, nodeA, pair.a),
+                ddlFallbackB: pgFallback(createdB, nodeB, pair.b),
+              }
+            : {}),
+        }, emit);
         items.push(...r.items);
       } catch (err) {
         if (isAbortErr(err) || rest.signal?.aborted) throw err;

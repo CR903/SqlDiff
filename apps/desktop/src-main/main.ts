@@ -3,7 +3,6 @@ import { promises as fs } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, session, shell } from 'electron';
-import type { Pool } from 'mysql2/promise';
 import type {
   ConnTestResult,
   ExportJSON,
@@ -11,6 +10,15 @@ import type {
   NodeMeta,
   SecretBundle,
 } from '../src-core/types';
+import {
+  crossEngineMessage,
+  engineDefaultPort,
+  isEngine,
+  isSameEngine,
+  normalizeEngine,
+  resolveEngine,
+  type Engine,
+} from '../src-core/engine';
 import type { NodeCreateInput, NodeUpdateInput, NodesImportResult } from './preload';
 import { runCompareRequest } from './compare-run';
 import { runPreflight, type PreflightRequest } from './preflight-run';
@@ -29,11 +37,11 @@ import {
   saveNodes,
 } from './store-json';
 import { Vault, parseLegacyConnectionString, type SafeStorageLike } from './vault';
-import { closeAll, createMysqlPool, testConnection } from './connection';
+import { closeAll, closeTunnel } from './connection';
+import { getEngineAdapter, type DbPoolLike } from './engines';
 import { openAllowedExternal } from './external-link';
 import { registerWillDownload } from './download';
 import { parseSaveRequest, saveFiles } from './save-file';
-import { listTables } from './metadata';
 import {
   createDBeaverExportResult,
   resolveDBeaverNodes,
@@ -202,12 +210,19 @@ function normalizePort(raw: unknown, fallback: number, field: string): number {
   return n;
 }
 
+function normalizeEngineInput(raw: unknown): Engine {
+  if (raw === undefined || raw === null || raw === '') return normalizeEngine(undefined);
+  if (isEngine(raw)) return raw;
+  throw new Error('nodes: engine 仅支持 mysql/mariadb/postgres');
+}
+
 function buildNodeMeta(input: Omit<NodeCreateInput, 'secret'> & { secret?: unknown }, base?: NodeMeta): NodeMeta {
   const src = { ...(base ?? {}), ...stripSecret(input) } as Partial<NodeMeta>;
   assertNonEmpty('alias', src.alias);
   assertNonEmpty('host', src.host);
   assertNonEmpty('user', src.user);
   assertNonEmpty('database', src.database);
+  const engine = normalizeEngineInput(src.engine);
   const sshIn = (input as { ssh?: Record<string, unknown> }).ssh ?? {};
   const baseSsh = base?.ssh;
   const authType = sshIn.authType ?? baseSsh?.authType ?? 'password';
@@ -218,7 +233,8 @@ function buildNodeMeta(input: Omit<NodeCreateInput, 'secret'> & { secret?: unkno
     id: base?.id ?? randomUUID(),
     alias: (src.alias as string).trim(),
     host: (src.host as string).trim(),
-    port: normalizePort(src.port, 3306, 'port'),
+    port: normalizePort(src.port, engineDefaultPort(engine), 'port'),
+    engine,
     user: (src.user as string).trim(),
     database: (src.database as string).trim(),
     ...(typeof src.group === 'string' && src.group ? { group: src.group } : {}),
@@ -278,7 +294,7 @@ function registerNodesIpc(): void {
     return meta;
   });
 
-  ipcMain.handle('nodes.update', (_event, input: NodeUpdateInput) => {
+  ipcMain.handle('nodes.update', async (_event, input: NodeUpdateInput) => {
     const { userDataDir, vault } = getContext();
     if (!input || typeof input.id !== 'string') throw new Error('nodes: 更新缺少 id');
     const nodes = loadNodes(userDataDir);
@@ -290,9 +306,18 @@ function registerNodesIpc(): void {
       secret: input.secret,
     };
     const updated = buildNodeMeta(merged, nodes[idx]);
+    const engineChanged = resolveEngine(nodes[idx]) !== resolveEngine(updated);
     nodes[idx] = updated;
     saveNodes(userDataDir, nodes);
     applySecret(vault, updated.id, input.secret);
+    if (engineChanged) {
+      // 引擎切换后旧隧道（目标端口不同）不能复用：关闭按 nodeId 缓存的隧道。
+      try {
+        await closeTunnel(updated.id);
+      } catch {
+        // 关闭失败不阻塞保存。
+      }
+    }
     return updated;
   });
 
@@ -313,7 +338,7 @@ function registerNodesIpc(): void {
     if (typeof id !== 'string' || !id) throw new Error('nodes: 测试缺少 id');
     const node = loadNodes(userDataDir).find((n) => n.id === id);
     if (!node) throw new Error(`nodes: 未找到节点 ${id}`);
-    return testConnection(node, vault.getNodeSecret(id) ?? {});
+    return getEngineAdapter(resolveEngine(node)).testConnection(node, vault.getNodeSecret(id) ?? {});
   });
 
   // M3：直收 {node, secret} 的连通测试（渲染层持有内存密钥时用，免走 vault 落盘）。
@@ -322,7 +347,7 @@ function registerNodesIpc(): void {
     async (_event, payload: { node: NodeMeta; secret?: SecretBundle }): Promise<ConnTestResult> => {
       const node = payload?.node;
       if (!node || typeof node.id !== 'string') throw new Error('conn: 测试缺少合法 node');
-      return testConnection(node, payload.secret ?? {});
+      return getEngineAdapter(resolveEngine(node)).testConnection(node, payload.secret ?? {});
     },
   );
 
@@ -352,8 +377,10 @@ function registerNodesIpc(): void {
     const nodes = loadNodes(userDataDir);
     const byId = new Map(nodes.map((n) => [n.id, n]));
     for (const { meta, secret } of pairs) {
-      byId.set(meta.id, meta);
-      vault.saveNodeSecret(meta.id, secret);
+      // 旧导出 JSON 无 engine → 归一 mysql；非法值也回落 mysql（导入容忍优先）。
+      const normalized: NodeMeta = { ...meta, engine: normalizeEngine(meta.engine) };
+      byId.set(normalized.id, normalized);
+      vault.saveNodeSecret(normalized.id, secret);
     }
     saveNodes(userDataDir, [...byId.values()]);
     return { imported: pairs.length };
@@ -363,11 +390,12 @@ function registerNodesIpc(): void {
   ipcMain.handle('nodes.import-legacy', (_event, connStr: string, alias?: string) => {
     const { userDataDir, vault } = getContext();
     const { meta, secret } = parseLegacyConnectionString(connStr, alias);
+    const normalized: NodeMeta = { ...meta, engine: resolveEngine(meta) };
     const nodes = loadNodes(userDataDir);
-    nodes.push(meta);
+    nodes.push(normalized);
     saveNodes(userDataDir, nodes);
     try {
-      vault.saveNodeSecret(meta.id, secret);
+      vault.saveNodeSecret(normalized.id, secret);
     } catch (err) {
       saveNodes(
         userDataDir,
@@ -429,16 +457,22 @@ function registerIpc(): void {
     const nodeA = nodes.find((n) => n.id === aId);
     const nodeB = nodes.find((n) => n.id === bId);
     if (!nodeA || !nodeB) throw new Error('data: A / B 节点不存在，请重新选择');
-    let poolA: Pool | null = null;
-    let poolB: Pool | null = null;
+    const engineA = resolveEngine(nodeA);
+    const engineB = resolveEngine(nodeB);
+    if (!isSameEngine(engineA, engineB)) {
+      throw new Error(`data: ${crossEngineMessage(engineA, engineB)}`);
+    }
+    const adapter = getEngineAdapter(engineA);
+    let poolA: DbPoolLike | null = null;
+    let poolB: DbPoolLike | null = null;
     try {
       [poolA, poolB] = await Promise.all([
-        createMysqlPool(nodeA, vault.getNodeSecret(aId) ?? {}),
-        createMysqlPool(nodeB, vault.getNodeSecret(bId) ?? {}),
+        adapter.createPool(nodeA, vault.getNodeSecret(aId) ?? {}),
+        adapter.createPool(nodeB, vault.getNodeSecret(bId) ?? {}),
       ]);
       const [a, b] = await Promise.all([
-        listTables(poolA as unknown as Parameters<typeof listTables>[0], nodeA.database),
-        listTables(poolB as unknown as Parameters<typeof listTables>[0], nodeB.database),
+        adapter.listTables(poolA, nodeA),
+        adapter.listTables(poolB, nodeB),
       ]);
       return { a, b };
     } finally {
@@ -492,13 +526,14 @@ function registerIpc(): void {
     clearPreflightHistory(getContext().userDataDir);
     return true;
   });
-  // M5：sql.format 经 sql-formatter（mysql 方言，关键字大写）；失败回落原文。
-  ipcMain.handle('sql.format', (event, sql: string) => {
+  // M5：sql.format 经 sql-formatter（按引擎选方言：postgres → postgresql，其余 mysql）；失败回落原文。
+  ipcMain.handle('sql.format', (event, sql: string, engine?: unknown) => {
     void event;
     const text = typeof sql === 'string' ? sql : String(sql ?? '');
     if (!text.trim()) return text;
+    const dialect = resolveEngine({ engine }) === 'postgres' ? 'postgresql' : 'mysql';
     try {
-      return formatSql(text, { language: 'mysql', keywordCase: 'upper' });
+      return formatSql(text, { language: dialect, keywordCase: 'upper' });
     } catch {
       return text;
     }

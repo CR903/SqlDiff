@@ -8,11 +8,16 @@ import type { DatabaseMetadata } from '../src-main/metadata';
 import type { ChangeType, CompareResult, CompareStats, DiffItem, ObjectType } from './types';
 import { aspectOf, classify } from './classify';
 import { diffProcedure, diffTable, splitStatements, type RoutineKind } from './diff';
+import type { SqlDialect } from './engine';
+import { diffPgTable } from './dialects/postgres-table';
+import { diffPgRoutine } from './dialects/postgres-routine';
 import { assessRisk } from './risk';
 
 export interface CompareRunOptions {
   /** 透传给 changeProcedure 的目标库用户名（DEFINER 归一用）；不传则保留来源 DEFINER。 */
   targetUser?: string;
+  /** 方言族（默认 mysql，MySQL 输出保持逐字不变）；postgres 走 PG 方言 diff。 */
+  dialect?: SqlDialect;
 }
 
 const CHANGE_ORDER: Record<ChangeType, number> = { DROP: 0, CREATE: 1, CHANGE: 2 };
@@ -106,13 +111,16 @@ export function compareRun(
   opts: CompareRunOptions = {},
 ): CompareResult {
   const items: DiffItem[] = [];
+  const dialect: SqlDialect = opts.dialect ?? 'mysql';
 
   for (const name of unionSorted(a.tables, b.tables)) {
     const pa = pick(a.tables, name);
     const pb = pick(b.tables, name);
     if (!pa.missing && pa.value == null) continue;
     if (!pb.missing && pb.value == null) continue;
-    const sql = diffTable(name, pa.missing ? '' : (pa.value as string), pb.missing ? '' : (pb.value as string));
+    const va = pa.missing ? '' : (pa.value as string);
+    const vb = pb.missing ? '' : (pb.value as string);
+    const sql = dialect === 'postgres' ? diffPgTable(name, va, vb) : diffTable(name, va, vb);
     if (sql) items.push(...makeItems('table', name, sql));
   }
 
@@ -127,13 +135,12 @@ export function compareRun(
       const pb = pick(g.mapB, name);
       if (!pa.missing && pa.value == null) continue;
       if (!pb.missing && pb.value == null) continue;
-      const sql = diffProcedure(
-        name,
-        pa.missing ? '' : (pa.value as string),
-        pb.missing ? '' : (pb.value as string),
-        g.kind,
-        opts.targetUser,
-      );
+      const va = pa.missing ? '' : (pa.value as string);
+      const vb = pb.missing ? '' : (pb.value as string);
+      const sql =
+        dialect === 'postgres'
+          ? diffPgRoutine(name, va, vb, g.kind)
+          : diffProcedure(name, va, vb, g.kind, opts.targetUser);
       if (sql) items.push(...makeItems(g.objectType, name, sql));
     }
   }
