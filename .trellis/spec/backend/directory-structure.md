@@ -22,6 +22,10 @@ apps/desktop/
 │   ├── preflight-run.ts      # (v1 preflight) 8-stage orchestration + PreflightRequest/PreflightExportResult
 │   ├── download.ts           # will-download save-path policy
 │   ├── external-link.ts      # GitHub-only external URL allowlist + opener wrapper
+│   ├── secure-store.ts       # safeStorage/AES-GCM encrypted JSON store (sync config)
+│   ├── sync-crypto.ts        # PBKDF2 + AES-256-GCM secret encryption for config sync
+│   ├── sync-github.ts        # GitHub Gist API client (injectable fetch)
+│   ├── sync-manager.ts       # config sync orchestration, fingerprints, logs, state events
 │   └── converters/           # DBeaver exporter + future third-party importers
 ├── src-core/                 # deterministic comparison/filter/risk logic
 │   ├── types.ts              # cross-process domain contracts
@@ -34,6 +38,7 @@ apps/desktop/
 │   ├── preflight-ddl.ts      # (v1 preflight) classifyDdl + Online DDL matrix + version compare
 │   ├── preflight-rules.ts    # (v1 preflight) nine rule evaluators
 │   ├── preflight.ts          # (v1 preflight) buildPreflightReport + serialize + markdown
+│   ├── sync.ts               # config sync document schema/validation/merge/tombstone (pure)
 │   └── ipc-error.ts          # renderer-safe IPC error sanitization
 ├── tests/                    # all *.test.ts; mirrors the tested source directory
 │   ├── core/                 # ← src-core

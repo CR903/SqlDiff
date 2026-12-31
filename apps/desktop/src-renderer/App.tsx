@@ -46,6 +46,7 @@ import { resolveTheme } from '../src-core/appearance';
 import { applyAppearanceToDom } from './appearance';
 import { Topbar } from './topbar';
 import { SettingsDrawer, type SettingsSection } from './settings-drawer';
+import { SyncSettingsPanel } from './sync-settings-panel';
 import type { CompareRequest, CompareResult, CoverageReason, DataTableStatus, DiffItem, ExcludedObject, HistoryEntry, NodeGroup, NodeMeta, ObjectType, ResultSource, ReviewManifest, SecretBundle } from '../src-core/types';
 import { sanitizeIpcError } from '../src-core/ipc-error';
 import { visibleNodes } from './node-filter';
@@ -3239,6 +3240,9 @@ export default function App() {
   const setThemeMode = useDesktopStore((s) => s.setThemeMode);
   const setAccent = useDesktopStore((s) => s.setAccent);
   const setSystemPrefersDark = useDesktopStore((s) => s.setSystemPrefersDark);
+  const refreshSyncStatus = useDesktopStore((s) => s.refreshSyncStatus);
+  const setSyncStatus = useDesktopStore((s) => s.setSyncStatus);
+  const runStartupSync = useDesktopStore((s) => s.runStartupSync);
 
   // 节点管理本地状态：表单 Modal + 导出 Modal（DBeaver/DataGrip）+ 老串导入 Modal + 单卡测试延迟。
   const [nodeModal, setNodeModal] = useState<{ editingId: string | null } | null>(null);
@@ -3276,6 +3280,29 @@ export default function App() {
     void refreshNodes().catch(() => undefined);
     void refreshHistory().catch(() => undefined);
   }, []);
+
+  // 配置同步：读取状态 + 订阅主进程状态推送；启动 2s 后若已配置且 autoSync 触发一次双向同步。
+  useEffect(() => {
+    void refreshSyncStatus();
+    let unsub: (() => void) | undefined;
+    try {
+      const api = (window as unknown as { sqldiff?: SqlDiffApi }).sqldiff;
+      unsub = api?.sync?.onStatus?.((status) => setSyncStatus(status));
+    } catch {
+      unsub = undefined;
+    }
+    const timer = setTimeout(() => {
+      void runStartupSync();
+    }, 2000);
+    return () => {
+      clearTimeout(timer);
+      try {
+        unsub?.();
+      } catch {
+        // 忽略取消订阅异常。
+      }
+    };
+  }, [refreshSyncStatus, setSyncStatus, runStartupSync]);
 
   // 外观：把主题/强调色应用到 <html>（首帧已由 index.html 内联脚本先写一次，这里保持一致）。
   useEffect(() => {
@@ -3943,6 +3970,7 @@ export default function App() {
           setSettingsOpen(false);
           setGroupModalOpen(true);
         }}
+        syncPanel={<SyncSettingsPanel />}
         onOpenExternal={(url) => void handleOpenExternal(url)}
       />
       {scenarioModalOpen && (

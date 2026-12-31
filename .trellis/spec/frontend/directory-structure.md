@@ -14,6 +14,7 @@ apps/desktop/
 │   ├── appearance.ts                  # theme/accent localStorage + DOM apply helpers
 │   ├── topbar.tsx                     # Topbar (left action group / right system group) + MenuButton
 │   ├── settings-drawer.tsx            # right-side settings drawer + theme/color/about panels
+│   ├── sync-settings-panel.tsx        # Settings · config sync panel (GitHub Gist)
 │   ├── demo.ts                        # no-IPC comparison fixture
 │   ├── styles.css                     # global desktop styles with theme tokens
 │   └── vite-env.d.ts

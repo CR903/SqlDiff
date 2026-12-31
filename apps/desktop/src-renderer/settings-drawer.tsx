@@ -23,6 +23,7 @@ import {
   type ThemeMode,
 } from '../src-core/appearance';
 import type { SqlDiffApi } from '../src-main/preload';
+import { SyncSettingsPanel } from './sync-settings-panel';
 
 export type SettingsSection = 'theme' | 'color' | 'sync' | 'update' | 'about';
 
@@ -419,13 +420,7 @@ export function SettingsDrawer({
                 onOpenNodeGroups={onOpenNodeGroups}
               />
             )}
-            {section === 'sync' &&
-              (syncPanel ?? (
-                <PlaceholderPanel
-                  title="配置同步"
-                  message="配置同步面板将在后续版本接入（GitHub Gist 双向同步节点、分组、场景与界面偏好）。"
-                />
-              ))}
+            {section === 'sync' && (syncPanel ?? <SyncSettingsPanel />)}
             {section === 'update' &&
               (updatePanel ?? (
                 <PlaceholderPanel

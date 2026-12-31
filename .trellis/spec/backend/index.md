@@ -12,7 +12,8 @@ This directory covers the Electron main process and the process-neutral comparis
 | [Logging Guidelines](./logging-guidelines.md) | The project's actual diagnostic and logging boundaries | Current |
 | [DBeaver Export Contract](./dbeaver-export.md) | SqlDiff → DBeaver topology export signatures, validation, secrets, and tests | Current |
 | [DataGrip Export Contract](./datagrip-export.md) | SqlDiff → DataGrip three-file XML export signatures, UUID determinism, SSH collapse, validation, secrets, and tests | Current |
-| [Manifest Export Contract](./manifest-export.md) | Review Manifest schema, CoverageStatus mapping, DML redaction, JSON/Markdown serialization, tests | Current |
+| [Manifest Export Contract](./manifest-export.md) | Review Manifest schema, CoverageStatus mapping, DML redaction, JSON/Markdown serialization, tests |
+| [Config Sync Contract](./config-sync.md) | GitHub Gist config sync: document schema, merge/tombstone/fingerprint rules, secret encryption, `sync.*` IPC, scheduling | Current |
 | [Quality Guidelines](./quality-guidelines.md) | Type safety, security, tests, diff invariants, icons, packaging | Current |
 | [E2E Harness](./e2e-harness.md) | Playwright CDP harness for export paths: Electron launch, save-dialog env hook, XML/JSON assertions, no-secrets, determinism | Current |
 
@@ -21,6 +22,7 @@ This directory covers the Electron main process and the process-neutral comparis
 - Decide whether code belongs in `apps/desktop/src-main`, `src-core`, or `src-renderer`; do not put Node-only code in a renderer import path. The current boundary is visible in `src-main/main.ts`, `src-main/preload.ts`, and `src-core/compare-filter.ts`.
 - If an IPC method or payload changes, update the shared contract in `src-core/types.ts`, the bridge in `src-main/preload.ts`, its handler in `src-main/main.ts`, and renderer callers together.
 - External links go through `app.openExternal(url)` → `app.open-external` → `src-main/external-link.ts` (`isAllowedExternalUrl` / `openAllowedExternal`). Only `https://github.com/CR903/SqlDiff` or `/CR903/SqlDiff/...` is allowed (exact hostname, no port/userinfo, no whitespace/control chars); disallowed URLs return `false` and never reach `shell.openExternal`. The renderer must not use `window.open` / `target="_blank"` for these links. Tests: `tests/main/external-link.test.ts` (allow/deny matrix + injected opener).
+- Config sync (`api.sync`, channels `sync.*`) is specified in the [Config Sync Contract](./config-sync.md): pure schema/merge in `src-core/sync.ts`; secrets/token only in main (`sync-config.secure.json` encrypted, PBKDF2-AES-GCM secret block, `sync.run` input has no secrets); renderer schedules debounced auto-sync and applies returned snapshots without triggering another sync. Never log/store token, passphrase, or plaintext secrets.
 - Preserve the read-only contract: MySQL calls are limited to `SELECT`, `COUNT`, `information_schema`, and `SHOW CREATE`, as implemented by `src-main/metadata.ts` and `src-main/data-fetch.ts`.
 - Choose a focused Vitest file under `apps/desktop/tests/`, in the directory that mirrors the layer you changed (`tests/core`, `tests/main`, `tests/converters`, `tests/renderer`). Tests do not sit beside the implementation; `tests/core/vault.test.ts` remains the cross-layer exception because it covers `src-main/vault.ts` and `src-main/store-json.ts`. Prefer pure functions and injected fakes, following `tests/main/metadata.test.ts` and `tests/main/connection.test.ts`.
 

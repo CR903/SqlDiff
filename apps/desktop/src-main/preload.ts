@@ -14,12 +14,33 @@ import type { DatagripExportResult } from './converters/datagrip';
 import type { PreflightExportResult, PreflightRequest } from './preflight-run';
 import type { PreflightHistoryEntry } from '../src-core/preflight-history';
 import type { SaveRequest, SaveResult } from './save-file';
+import type {
+  SyncConfigureInput,
+  SyncLogEntry,
+  SyncRunInput,
+  SyncRunResult,
+  SyncStatus,
+  SyncTestInput,
+  SyncTestResult,
+} from '../src-core/sync';
 
 export type { DBeaverExportResult } from './converters/dbeaver';
 export type { DatagripExportResult } from './converters/datagrip';
 export type { PreflightExportResult, PreflightRequest } from './preflight-run';
 export type { PreflightHistoryEntry } from '../src-core/preflight-history';
 export type { SaveRequest, SaveResult } from './save-file';
+export type {
+  LocalSyncInput,
+  LocalSyncSnapshot,
+  SyncConfigureInput,
+  SyncItemFlags,
+  SyncLogEntry,
+  SyncRunInput,
+  SyncRunResult,
+  SyncStatus,
+  SyncTestInput,
+  SyncTestResult,
+} from '../src-core/sync';
 
 // M2：nodes CRUD / test / export / import / 老串导入 + history 接 vault。
 // M3：conn.test / nodes.test 接真实 mysql2/ssh2（含延迟 ms），见 ./connection。
@@ -145,6 +166,21 @@ export interface SqlDiffApi {
     /** 打开白名单内的外部链接（仅 https://github.com/CR903/SqlDiff*）；非法 URL 返回 false。 */
     openExternal: (url: string) => Promise<boolean>;
   };
+  /**
+   * 配置同步（GitHub 私有 Gist）：token 仅由渲染层输入一次交主进程加密保存，
+   * 状态/日志/返回值永不回传 token/口令/秘密；节点秘密仅主进程经 Vault 读写。
+   */
+  sync: {
+    status: () => Promise<SyncStatus>;
+    testConnection: (input?: SyncTestInput) => Promise<SyncTestResult>;
+    configure: (input: SyncConfigureInput) => Promise<SyncStatus>;
+    disconnect: () => Promise<void>;
+    run: (input: SyncRunInput) => Promise<SyncRunResult>;
+    logs: () => Promise<SyncLogEntry[]>;
+    clearLogs: () => Promise<void>;
+    /** 订阅主进程状态推送（syncing/lastSyncAt/lastError 等）；返回取消订阅函数。 */
+    onStatus: (cb: (status: SyncStatus) => void) => () => void;
+  };
 }
 
 const api: SqlDiffApi = {
@@ -207,6 +243,23 @@ const api: SqlDiffApi = {
     version: () => ipcRenderer.invoke('app.version') as Promise<string>,
     openExternal: (url: string) =>
       ipcRenderer.invoke('app.open-external', url) as Promise<boolean>,
+  },
+  sync: {
+    status: () => ipcRenderer.invoke('sync.status') as Promise<SyncStatus>,
+    testConnection: (input?: SyncTestInput) =>
+      ipcRenderer.invoke('sync.testConnection', input) as Promise<SyncTestResult>,
+    configure: (input: SyncConfigureInput) =>
+      ipcRenderer.invoke('sync.configure', input) as Promise<SyncStatus>,
+    disconnect: () => ipcRenderer.invoke('sync.disconnect') as Promise<void>,
+    run: (input: SyncRunInput) => ipcRenderer.invoke('sync.run', input) as Promise<SyncRunResult>,
+    logs: () => ipcRenderer.invoke('sync.logs') as Promise<SyncLogEntry[]>,
+    clearLogs: () => ipcRenderer.invoke('sync.clearLogs') as Promise<void>,
+    onStatus: (cb: (status: SyncStatus) => void) => {
+      const handler = (_event: unknown, status: SyncStatus): void => cb(status);
+      ipcRenderer.on('sync.status', handler as (...args: unknown[]) => void);
+      return () =>
+        ipcRenderer.removeListener('sync.status', handler as (...args: unknown[]) => void);
+    },
   },
 };
 

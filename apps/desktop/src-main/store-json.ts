@@ -169,6 +169,17 @@ export function appendPreflightHistory(
   return list;
 }
 
+/** 全量覆盖保存 preflight 历史（配置同步合并结果写回用；非法条目会被过滤）。 */
+export function savePreflightHistory(
+  userDataDir: string | undefined,
+  entries: PreflightHistoryEntry[],
+): void {
+  writeJsonFileAtomic(
+    preflightHistoryFilePath(userDataDir),
+    entries.filter(isPreflightHistoryEntry),
+  );
+}
+
 /** 按 id 取单份 preflight 历史（UI 对比取值用；不存在返回 null）。 */
 export function getPreflightHistoryEntry(
   userDataDir: string | undefined,

@@ -63,6 +63,17 @@ import type {
   NodeCreateInput,
   SqlDiffApi,
 } from '../src-main/preload';
+import type {
+  LocalSyncInput,
+  LocalSyncSnapshot,
+  SyncConfigureInput,
+  SyncLogEntry,
+  SyncRunMode,
+  SyncRunResult,
+  SyncStatus,
+  SyncTestInput,
+  SyncTestResult,
+} from '../src-core/sync';
 import {
   defaultAppearance,
   normalizeAccentColor,
@@ -208,6 +219,15 @@ function writeStoredNodeGroups(groups: NodeGroup[]): void {
     // 离线存储失败不阻塞。
   }
 }
+
+// 自动同步调度（renderer）：防抖 2s、最小间隔 10s、失败退避 30s、单飞 + pending 补跑。
+const SYNC_DEBOUNCE_MS = 2000;
+const SYNC_MIN_INTERVAL_MS = 10_000;
+const SYNC_RETRY_BACKOFF_MS = 30_000;
+let syncTimer: ReturnType<typeof setTimeout> | null = null;
+let syncRetryAfter = 0;
+let syncPendingAuto = false;
+let syncInFlight = false;
 
 const initialScenarios = readStoredScenarios();
 const initialSelectedScenarioIds = readStoredSelectedIds(initialScenarios);
@@ -377,6 +397,109 @@ interface DesktopState {
   setAppearance: (next: Appearance) => void;
   /** 更新系统深色偏好（仅 system 模式下重新应用 DOM，不写 localStorage）。 */
   setSystemPrefersDark: (prefersDark: boolean) => void;
+  /** 配置同步状态（主进程 sync.status；null = 尚未读取或预览模式无 IPC）。 */
+  syncStatus: SyncStatus | null;
+  /** 配置同步日志（最近 100 条，新 → 旧；设置页展示最近 20 条）。 */
+  syncLogs: SyncLogEntry[];
+  /** 手动/自动同步执行中（UI 禁用按钮用；主进程另有单飞锁）。 */
+  syncBusy: boolean;
+  refreshSyncStatus: () => Promise<void>;
+  setSyncStatus: (status: SyncStatus) => void;
+  testSyncConnection: (input?: SyncTestInput) => Promise<SyncTestResult>;
+  configureSync: (input: SyncConfigureInput) => Promise<SyncStatus>;
+  disconnectSync: () => Promise<void>;
+  /** 执行同步（bidirectional | push | pull）；silent 用于自动同步（不弹 toast）。 */
+  runSync: (mode: SyncRunMode, opts?: { silent?: boolean }) => Promise<SyncRunResult | null>;
+  clearSyncLogs: () => Promise<void>;
+  /** 应用启动后调用：读取状态，已在配置且 autoSync 时执行一次双向同步。 */
+  runStartupSync: () => Promise<void>;
+}
+
+/**
+ * 应用同步返回的合并结果快照：直接写 localStorage/state（不经过会触发自动同步的公开动作，
+ * 避免"应用结果 → 再次调度同步"的无意义循环）。
+ */
+function applySyncSnapshotToStore(snapshot: LocalSyncSnapshot, nodesChanged: boolean): void {
+  const current = useDesktopStore.getState();
+  // nodes 已由主进程合并写回时，current.nodes 尚未刷新，不能用它 reconcile：
+  // 否则远端删除分组后，本地旧节点仍引用旧分组名，会把已删除的分组重新“复活”。
+  const groups = reconcileNodeGroups(snapshot.nodeGroups, nodesChanged ? [] : current.nodes);
+  const groupsChanged = JSON.stringify(groups) !== JSON.stringify(current.nodeGroups);
+  if (groupsChanged) writeStoredNodeGroups(groups);
+
+  const scenarios = snapshot.scenarios;
+  const scenariosChanged = JSON.stringify(scenarios) !== JSON.stringify(current.scenarios);
+  if (scenariosChanged) writeStoredScenarios(scenarios);
+
+  const selected = snapshot.selectedScenarioIds;
+  const selectedChanged = JSON.stringify(selected) !== JSON.stringify(current.selectedScenarioIds);
+  if (selectedChanged) writeStoredSelectedIds(selected);
+
+  const nextAppearance: Appearance = {
+    themeMode: normalizeThemeMode(snapshot.appearance?.themeMode),
+    accent: normalizeAccentColor(snapshot.appearance?.accent),
+  };
+  const appearanceChanged =
+    nextAppearance.themeMode !== current.appearance.themeMode ||
+    nextAppearance.accent !== current.appearance.accent;
+  if (appearanceChanged) {
+    persistAppearance(nextAppearance);
+    applyAppearanceToDom(nextAppearance, current.systemPrefersDark);
+  }
+
+  useDesktopStore.setState({
+    ...(groupsChanged ? { nodeGroups: groups } : {}),
+    ...(scenariosChanged ? { scenarios } : {}),
+    ...(selectedChanged ? { selectedScenarioIds: selected } : {}),
+    ...(scenariosChanged || selectedChanged || appearanceChanged
+      ? { preflightResults: {}, preflightRunningKey: null }
+      : {}),
+    ...(appearanceChanged ? { appearance: nextAppearance } : {}),
+  });
+
+  if (nodesChanged) {
+    void useDesktopStore
+      .getState()
+      .refreshNodes()
+      .catch(() => undefined);
+  }
+}
+
+function scheduleAutoSync(delay: number = SYNC_DEBOUNCE_MS): void {
+  const api = getIpc();
+  if (!api?.sync) return;
+  if (syncTimer) clearTimeout(syncTimer);
+  const wait = Math.max(0, delay);
+  syncTimer = setTimeout(() => {
+    syncTimer = null;
+    void runScheduledSync();
+  }, wait);
+}
+
+async function runScheduledSync(): Promise<void> {
+  const api = getIpc();
+  if (!api?.sync) return;
+  let status = useDesktopStore.getState().syncStatus;
+  if (!status) {
+    await useDesktopStore.getState().refreshSyncStatus();
+    status = useDesktopStore.getState().syncStatus;
+  }
+  if (!status?.configured || !status.autoSync) return;
+  if (status.syncing || useDesktopStore.getState().syncBusy || syncInFlight) {
+    syncPendingAuto = true;
+    return;
+  }
+  const now = Date.now();
+  if (now < syncRetryAfter) {
+    scheduleAutoSync(syncRetryAfter - now);
+    return;
+  }
+  const lastAt = status.lastSyncAt ? Date.parse(status.lastSyncAt) : NaN;
+  if (Number.isFinite(lastAt) && now - lastAt < SYNC_MIN_INTERVAL_MS) {
+    scheduleAutoSync(SYNC_MIN_INTERVAL_MS - (now - lastAt));
+    return;
+  }
+  await useDesktopStore.getState().runSync('bidirectional', { silent: true });
 }
 
 export const useDesktopStore = create<DesktopState>()((set, get) => ({
@@ -417,6 +540,9 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
   toast: null,
   appearance: initialAppearance,
   systemPrefersDark: initialSystemPrefersDark,
+  syncStatus: null,
+  syncLogs: [],
+  syncBusy: false,
   setLeftTab: (t) => set({ leftTab: t }),
   setNodeKeyword: (kw) => set({ nodeKeyword: kw }),
   assignNode: (id) =>
@@ -448,19 +574,22 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     writeLastCombo(null, null);
     set({ slotA: null, slotB: null });
   },
-  toggleScenarioSelected: (id) =>
+  toggleScenarioSelected: (id) => {
     set((s) => {
       const next = s.selectedScenarioIds.includes(id)
         ? s.selectedScenarioIds.filter((x) => x !== id)
         : [...s.selectedScenarioIds, id];
       writeStoredSelectedIds(next);
       return { selectedScenarioIds: next };
-    }),
+    });
+    scheduleAutoSync();
+  },
   setSelectedScenarioIds: (ids) => {
     writeStoredSelectedIds(ids);
     set({ selectedScenarioIds: [...new Set(ids)] });
+    scheduleAutoSync();
   },
-  saveScenario: (scenario) =>
+  saveScenario: (scenario) => {
     set((s) => {
       const exists = s.scenarios.some((x) => x.id === scenario.id);
       const scenarios = exists
@@ -480,8 +609,10 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
         preflightResults: {},
         preflightRunningKey: null,
       };
-    }),
-  setScenarioEnabled: (id, enabled) =>
+    });
+    scheduleAutoSync();
+  },
+  setScenarioEnabled: (id, enabled) => {
     set((s) => {
       const scenarios = s.scenarios.map((x) => (x.id === id ? { ...x, enabled } : x));
       const selectedScenarioIds = enabled
@@ -495,8 +626,10 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
         preflightResults: {},
         preflightRunningKey: null,
       };
-    }),
-  duplicateScenarioById: (id) =>
+    });
+    scheduleAutoSync();
+  },
+  duplicateScenarioById: (id) => {
     set((s) => {
       const src = s.scenarios.find((x) => x.id === id);
       if (!src) return {};
@@ -513,8 +646,10 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
         preflightResults: {},
         preflightRunningKey: null,
       };
-    }),
-  removeScenario: (id) =>
+    });
+    scheduleAutoSync();
+  },
+  removeScenario: (id) => {
     set((s) => {
       const scenarios = s.scenarios.filter((x) => x.id !== id);
       const selectedScenarioIds = s.selectedScenarioIds.filter((x) => x !== id);
@@ -526,7 +661,9 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
         preflightResults: {},
         preflightRunningKey: null,
       };
-    }),
+    });
+    scheduleAutoSync();
+  },
   resetScenarios: () => {
     const scenarios = defaultScenarios();
     const selectedScenarioIds = scenarios.map((s) => s.id);
@@ -538,6 +675,7 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       preflightResults: {},
       preflightRunningKey: null,
     });
+    scheduleAutoSync();
   },
   setTableFilter: (v) => set({ tableFilter: v }),
   setDataPairs: (pairs) => set({ dataPairs: pairs }),
@@ -618,6 +756,7 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
         .update({ id, patch: { star } })
         .catch(() => undefined);
     }
+    scheduleAutoSync();
   },
 
   refreshNodes: async () => {
@@ -670,10 +809,12 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
         secret,
       });
       set((s) => ({ nodes: s.nodes.map((n) => (n.id === editingId ? updated : n)) }));
+      scheduleAutoSync();
       return updated;
     }
     const created = await api.nodes.create(input);
     set((s) => ({ nodes: [...s.nodes, created] }));
+    scheduleAutoSync();
     return created;
   },
 
@@ -686,6 +827,7 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       slotA: s.slotA === id ? null : s.slotA,
       slotB: s.slotB === id ? null : s.slotB,
     }));
+    scheduleAutoSync();
   },
 
   testNode: async (id) => {
@@ -742,6 +884,7 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       set({ nodeGroups });
     }
     await get().refreshNodes();
+    scheduleAutoSync();
     return r.imported;
   },
 
@@ -752,6 +895,7 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       if (result.ok) {
         writeStoredNodeGroups(result.groups);
         set({ nodeGroups: result.groups });
+        scheduleAutoSync();
       }
       return result;
     }
@@ -776,6 +920,7 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     );
     writeStoredNodeGroups(result.groups);
     set({ nodes: nextNodes, nodeGroups: result.groups });
+    scheduleAutoSync();
     return result;
   },
 
@@ -801,6 +946,7 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     });
     writeStoredNodeGroups(result.groups);
     set({ nodes: nextNodes, nodeGroups: result.groups });
+    scheduleAutoSync();
     return true;
   },
 
@@ -812,6 +958,7 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     );
     writeStoredNodeGroups(merged);
     set({ nodeGroups: merged });
+    scheduleAutoSync();
     return merged;
   },
 
@@ -822,6 +969,7 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     persistAppearance(next);
     set({ appearance: next });
     applyAppearanceToDom(next, get().systemPrefersDark, { animate: true });
+    scheduleAutoSync();
   },
 
   setAccent: (accent) => {
@@ -831,6 +979,7 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     persistAppearance(next);
     set({ appearance: next });
     applyAppearanceToDom(next, get().systemPrefersDark, { animate: true });
+    scheduleAutoSync();
   },
 
   setAppearance: (nextInput) => {
@@ -843,6 +992,7 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     persistAppearance(next);
     set({ appearance: next });
     applyAppearanceToDom(next, get().systemPrefersDark);
+    scheduleAutoSync();
   },
 
   setSystemPrefersDark: (prefersDark) => {
@@ -958,6 +1108,7 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
         void get()
           .refreshHistory()
           .catch(() => undefined);
+        scheduleAutoSync();
       } else {
         throw new Error('no-ipc');
       }
@@ -1069,11 +1220,155 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
         preflightRunningKey: null,
         toast: `Preflight 完成：${getSummary(report).decision}`,
       }));
+      // Preflight 成功后主进程会追加 preflight-history；触发自动同步。
+      scheduleAutoSync();
     } catch (err) {
       set({
         preflightRunningKey: null,
         toast: `Preflight 失败：${sanitizeIpcError(err)}`,
       });
     }
+  },
+
+  refreshSyncStatus: async () => {
+    const api = getIpc();
+    if (!api?.sync) {
+      set({ syncStatus: null, syncLogs: [] });
+      return;
+    }
+    try {
+      const [status, logs] = await Promise.all([api.sync.status(), api.sync.logs()]);
+      set({ syncStatus: status, syncLogs: Array.isArray(logs) ? logs : [] });
+    } catch {
+      // 忽略：保留上次状态。
+    }
+  },
+
+  setSyncStatus: (status) => set({ syncStatus: status }),
+
+  testSyncConnection: async (input) => {
+    const api = getIpc();
+    if (!api?.sync) {
+      return { ok: false, message: '当前为预览模式（无主进程），配置同步不可用' };
+    }
+    try {
+      return await api.sync.testConnection(input);
+    } catch (err) {
+      return { ok: false, message: sanitizeIpcError(err) };
+    }
+  },
+
+  configureSync: async (input) => {
+    const api = getIpc();
+    if (!api?.sync) throw new Error('当前为预览模式（无主进程），配置同步不可用');
+    try {
+      const status = await api.sync.configure(input);
+      set({ syncStatus: status });
+      try {
+        const logs = await api.sync.logs();
+        if (Array.isArray(logs)) set({ syncLogs: logs });
+      } catch {
+        // 忽略日志刷新失败。
+      }
+      return status;
+    } catch (err) {
+      throw new Error(sanitizeIpcError(err));
+    }
+  },
+
+  disconnectSync: async () => {
+    const api = getIpc();
+    if (!api?.sync) throw new Error('当前为预览模式（无主进程），配置同步不可用');
+    try {
+      await api.sync.disconnect();
+      await get().refreshSyncStatus();
+    } catch (err) {
+      throw new Error(sanitizeIpcError(err));
+    }
+  },
+
+  runSync: async (mode, opts) => {
+    const silent = opts?.silent === true;
+    const api = getIpc();
+    if (!api?.sync) {
+      if (!silent) set({ toast: '当前为预览模式（无主进程），无法执行同步' });
+      return null;
+    }
+    if (syncInFlight) return null;
+    syncInFlight = true;
+    set({ syncBusy: true });
+    try {
+      let preflightHistory: LocalSyncInput['preflightHistory'];
+      try {
+        const list = await api.preflight.history.list();
+        if (Array.isArray(list)) preflightHistory = list;
+      } catch {
+        // 读取历史失败时不传该字段（主进程回退读取自己的历史文件）；
+        // 不能传空数组，否则会被当成“本地已清空历史”而误删远端。
+        preflightHistory = undefined;
+      }
+      const current = get();
+      const local: LocalSyncInput = {
+        nodeGroups: current.nodeGroups,
+        scenarios: current.scenarios,
+        selectedScenarioIds: current.selectedScenarioIds,
+        appearance: current.appearance,
+        ...(preflightHistory !== undefined ? { preflightHistory } : {}),
+      };
+      const result = await api.sync.run({ mode, local });
+      applySyncSnapshotToStore(result.snapshot, result.nodesChanged);
+      try {
+        const logs = await api.sync.logs();
+        if (Array.isArray(logs)) set({ syncLogs: logs });
+      } catch {
+        // 忽略日志刷新失败。
+      }
+      set({ syncStatus: result.status });
+      syncRetryAfter = 0;
+      if (!silent) set({ toast: result.message });
+      return result;
+    } catch (err) {
+      syncRetryAfter = Date.now() + SYNC_RETRY_BACKOFF_MS;
+      const msg = sanitizeIpcError(err);
+      if (!silent) set({ toast: `同步失败：${msg}` });
+      try {
+        const [status, logs] = await Promise.all([api.sync.status(), api.sync.logs()]);
+        set({
+          syncStatus: status,
+          ...(Array.isArray(logs) ? { syncLogs: logs } : {}),
+        });
+      } catch {
+        // 忽略状态刷新失败。
+      }
+      return null;
+    } finally {
+      syncInFlight = false;
+      set({ syncBusy: false });
+      if (syncPendingAuto) {
+        syncPendingAuto = false;
+        scheduleAutoSync(1000);
+      }
+    }
+  },
+
+  clearSyncLogs: async () => {
+    const api = getIpc();
+    if (!api?.sync) return;
+    try {
+      await api.sync.clearLogs();
+      const logs = await api.sync.logs();
+      set({ syncLogs: Array.isArray(logs) ? logs : [] });
+    } catch {
+      // 忽略清理失败。
+    }
+  },
+
+  runStartupSync: async () => {
+    const api = getIpc();
+    if (!api?.sync) return;
+    await get().refreshSyncStatus();
+    const status = get().syncStatus;
+    if (!status?.configured || !status.autoSync || status.syncing) return;
+    await get().runSync('bidirectional', { silent: true });
   },
 }));

@@ -43,6 +43,8 @@ import {
   resolveDatagripNodes,
   type DatagripExportResult,
 } from './converters/datagrip';
+import { SyncManager } from './sync-manager';
+import type { SyncConfigureInput, SyncRunInput, SyncTestInput } from '../src-core/sync';
 
 // M2：vault（safeStorage + OS 钥匙串 / AES-GCM 回退）+ nodes.json / history.json 接线。
 // M3：mysql2/promise + ssh2 单跳隧道池；nodes.test 走 vault 取密钥后调 testConnection，
@@ -59,23 +61,66 @@ interface MainContext {
 
 let ctx: MainContext | null = null;
 
-function getContext(): MainContext {
-  if (ctx) return ctx;
-  const userDataDir = resolveUserDataDir(process.env.SQLDIFF_USER_DATA_DIR || app.getPath('userData'));
-  let storage: SafeStorageLike | null = null;
+function safeStorageAdapter(): SafeStorageLike | null {
   try {
     if (safeStorage.isEncryptionAvailable()) {
-      storage = {
+      return {
         isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
         encryptString: (plain: string) => safeStorage.encryptString(plain),
         decryptString: (enc: Buffer) => safeStorage.decryptString(enc),
       };
     }
   } catch {
-    storage = null;
+    // 钥匙串不可用：走 AES-GCM 回退。
   }
+  return null;
+}
+
+function getContext(): MainContext {
+  if (ctx) return ctx;
+  const userDataDir = resolveUserDataDir(process.env.SQLDIFF_USER_DATA_DIR || app.getPath('userData'));
+  const storage = safeStorageAdapter();
   ctx = { userDataDir, vault: new Vault({ userDataDir, safeStorage: storage }) };
   return ctx;
+}
+
+// 配置同步（GitHub Gist）：延迟创建；状态变化经 'sync.status' 推送给渲染层。
+let syncManager: SyncManager | null = null;
+
+function getSyncManager(): SyncManager {
+  if (syncManager) return syncManager;
+  const { userDataDir, vault } = getContext();
+  syncManager = new SyncManager({
+    userDataDir,
+    vault,
+    safeStorage: safeStorageAdapter(),
+    onStatus: (status) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        try {
+          window.webContents.send('sync.status', status);
+        } catch {
+          // 窗口关闭/销毁时忽略推送失败。
+        }
+      }
+    },
+  });
+  return syncManager;
+}
+
+function registerSyncIpc(): void {
+  ipcMain.handle('sync.status', () => getSyncManager().status());
+  ipcMain.handle('sync.testConnection', (_event, input?: SyncTestInput) =>
+    getSyncManager().testConnection(input),
+  );
+  ipcMain.handle('sync.configure', (_event, input: SyncConfigureInput) =>
+    getSyncManager().configure(input),
+  );
+  ipcMain.handle('sync.disconnect', () => getSyncManager().disconnect());
+  ipcMain.handle('sync.run', (_event, input: SyncRunInput) => getSyncManager().run(input));
+  ipcMain.handle('sync.logs', () => getSyncManager().logs());
+  ipcMain.handle('sync.clearLogs', () => {
+    getSyncManager().clearLogs();
+  });
 }
 
 // -- 节点输入校验/归一化 ----------------------------------------------------
@@ -295,6 +340,7 @@ function registerHistoryIpc(): void {
 function registerIpc(): void {
   registerNodesIpc();
   registerHistoryIpc();
+  registerSyncIpc();
   // 审查报告 manifest 头部需要应用版本（renderer 无法直接读 package.json）。
   ipcMain.handle('app.version', () => app.getVersion());
   // 外部链接（关于页 GitHub / Issues 等）：白名单校验通过才触发 shell.openExternal；非法返回 false。
