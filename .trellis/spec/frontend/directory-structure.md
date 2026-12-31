@@ -12,6 +12,8 @@ apps/desktop/
 │   ├── sql.ts                         # format/highlight/copy/download helpers
 │   ├── node-filter.ts                 # pure left-panel filtering
 │   ├── appearance.ts                  # theme/accent localStorage + DOM apply helpers
+│   ├── topbar.tsx                     # Topbar (left action group / right system group) + MenuButton
+│   ├── settings-drawer.tsx            # right-side settings drawer + theme/color/about panels
 │   ├── demo.ts                        # no-IPC comparison fixture
 │   ├── styles.css                     # global desktop styles with theme tokens
 │   └── vite-env.d.ts
@@ -20,7 +22,7 @@ apps/desktop/
 └── src-main/preload.ts                # typed contextBridge API and renderer-facing inputs
 ```
 
-There is intentionally no `pages/`, `routes/`, `components/`, `hooks/`, or CSS-module tree. The current UI is small enough that named components live together in `src-renderer/App.tsx`: `NodeLibrary`, `NodeCard`, `HistoryRow`, `NodeGroupModal`, `Slot`, `CompareSlots`, `ScenarioModal`, `ScenarioTaskBoard`, `TaskCard`, `TaskCardFullscreenModal`, `ReviewPreviewModal`, `PreflightSuggestions`, `DataOptionsInputs`, `DataSection`, `ExportModal`, `NodeModal`, `LegacyImportModal`, and `PreflightHistoryModal`. Scenario semantics live in `src-core/scenario.ts`, node group semantics live in `src-core/node-groups.ts`, and both are shared with core tests.
+There is intentionally no `pages/`, `routes/`, `components/`, `hooks/`, or CSS-module tree. Most named components live together in `src-renderer/App.tsx`: `NodeLibrary`, `NodeCard`, `HistoryRow`, `NodeGroupModal`, `Slot`, `CompareSlots`, `ScenarioModal`, `ScenarioTaskBoard`, `TaskCard`, `TaskCardFullscreenModal`, `ReviewPreviewModal`, `PreflightSuggestions`, `DataOptionsInputs`, `DataSection`, `ExportModal`, `NodeModal`, `LegacyImportModal`, and `PreflightHistoryModal`. Independent large surfaces live in their own kebab-case files in `src-renderer/`: `preflight-history.tsx` (`PreflightHistoryModal`), `topbar.tsx` (`Topbar`, `MenuButton`), and `settings-drawer.tsx` (`SettingsDrawer`, `SettingsSection` panels). Scenario semantics live in `src-core/scenario.ts`, node group semantics live in `src-core/node-groups.ts`, and theme semantics live in `src-core/appearance.ts`; all are shared with core tests.
 
 ## Placement Rules
 

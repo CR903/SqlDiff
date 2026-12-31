@@ -9,12 +9,10 @@ import {
   Database,
   Download,
   Eraser,
-  FileCode2,
   FileSearch,
   Folder,
   FolderCog,
   FolderOpen,
-  GitCompareArrows,
   History,
   Layers,
   LibraryBig,
@@ -44,8 +42,10 @@ import {
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useDesktopStore, type LeftTab, type SlotId } from './store';
-import type { ThemeMode } from '../src-core/appearance';
+import { resolveTheme } from '../src-core/appearance';
 import { applyAppearanceToDom } from './appearance';
+import { Topbar } from './topbar';
+import { SettingsDrawer, type SettingsSection } from './settings-drawer';
 import type { CompareRequest, CompareResult, CoverageReason, DataTableStatus, DiffItem, ExcludedObject, HistoryEntry, NodeGroup, NodeMeta, ObjectType, ResultSource, ReviewManifest, SecretBundle } from '../src-core/types';
 import { sanitizeIpcError } from '../src-core/ipc-error';
 import { visibleNodes } from './node-filter';
@@ -426,16 +426,9 @@ function NodeLibrary({
   onPick,
   onToggleStar,
   onRestoreHistory,
-  onNewNode,
-  onOpenGroups,
   onEditNode,
   onRemoveNode,
   onTestNode,
-  onExport,
-  onExportDbeaver,
-  onExportDatagrip,
-  onImportFile,
-  onImportLegacy,
 }: {
   nodes: NodeMeta[];
   groups: NodeGroup[];
@@ -450,16 +443,9 @@ function NodeLibrary({
   onPick: (id: string) => void;
   onToggleStar: (id: string) => void;
   onRestoreHistory: (entry: HistoryEntry) => void;
-  onNewNode: () => void;
-  onOpenGroups: () => void;
   onEditNode: (id: string) => void;
   onRemoveNode: (id: string) => void;
   onTestNode: (id: string) => void;
-  onExport: () => void;
-  onExportDbeaver: () => void;
-  onExportDatagrip: () => void;
-  onImportFile: (file: File) => void;
-  onImportLegacy: () => void;
 }) {
   const kw = keyword.trim().toLowerCase();
   const histFiltered = kw
@@ -467,7 +453,6 @@ function NodeLibrary({
     : history;
   const list = visibleNodes(nodes, leftTab, keyword);
   const grouped = groupFilteredNodes(list, groups);
-  const fileRef = useRef<HTMLInputElement | null>(null);
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(() => {
     try {
       return new Set(parseCollapsedGroupIds(localStorage.getItem(COLLAPSED_GROUPS_KEY)));
@@ -495,67 +480,6 @@ function NodeLibrary({
           <LibraryBig size={15} aria-hidden="true" />
           节点库
         </h2>
-        <div className="pane-head-actions">
-          <button className="link-btn" onClick={onOpenGroups} title="管理节点分组与颜色">
-            <FolderCog size={13} aria-hidden="true" />
-            分组
-          </button>
-          <button className="link-btn" onClick={onNewNode}>
-            <Plus size={13} aria-hidden="true" />
-            新增
-          </button>
-        </div>
-      </div>
-      <div className="lib-tools">
-        <button className="link-btn" title="一键导出全部节点 JSON（密码加密，无明文）" onClick={onExport}>
-          <Download size={12} aria-hidden="true" />
-          导出
-        </button>
-        <button
-          className="link-btn"
-          title="选择节点并导出为 DBeaver data-sources JSON（不迁移秘密）"
-          disabled={nodesLoading || nodes.length === 0}
-          onClick={onExportDbeaver}
-        >
-          <Download size={12} aria-hidden="true" />
-          DBeaver
-        </button>
-        <button
-          className="link-btn"
-          title="选择节点并导出为 DataGrip 三件套 XML（不迁移秘密）"
-          disabled={nodesLoading || nodes.length === 0}
-          onClick={onExportDatagrip}
-        >
-          <FileCode2 size={12} aria-hidden="true" />
-          DataGrip
-        </button>
-        <button
-          className="link-btn"
-          title="从导出的 JSON 导入恢复（免重输密码）"
-          onClick={() => fileRef.current?.click()}
-        >
-          <Upload size={12} aria-hidden="true" />
-          导入
-        </button>
-        <button
-          className="link-btn"
-          title="从老 CLI 连接串导入节点（格式：用户名:密码@主机~库名#端口，可选 +SSH段）"
-          onClick={onImportLegacy}
-        >
-          <Cable size={12} aria-hidden="true" />
-          连串
-        </button>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="application/json,.json"
-          hidden
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (f) onImportFile(f);
-          }}
-        />
       </div>
       <div className="node-search-wrap">
         <Search size={13} className="node-search-icon" aria-hidden="true" />
@@ -3313,6 +3237,7 @@ export default function App() {
   const removeNodeGroup = useDesktopStore((s) => s.removeNodeGroup);
   const importNodeGroups = useDesktopStore((s) => s.importNodeGroups);
   const setThemeMode = useDesktopStore((s) => s.setThemeMode);
+  const setAccent = useDesktopStore((s) => s.setAccent);
   const setSystemPrefersDark = useDesktopStore((s) => s.setSystemPrefersDark);
 
   // 节点管理本地状态：表单 Modal + 导出 Modal（DBeaver/DataGrip）+ 老串导入 Modal + 单卡测试延迟。
@@ -3340,6 +3265,9 @@ export default function App() {
   const [compareCollapsed, setCompareCollapsed] = useState(false);
   // 左侧节点库收起/展开：renderer-only UI 状态，收起后把横向空间让给主区域。
   const [leftCollapsed, setLeftCollapsed] = useState(false);
+  // 设置滑出层：renderer-only UI 状态（分类与主题/配色/同步/更新/关于内容独立于领域状态）。
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('theme');
   // SQL 联动：已应用的加速改写（diffItemId → 改写后 SQL；空 = 默认不改交付物，可撤销）。
   const [suggestedSqlOverrides, setSuggestedSqlOverrides] = useState<Record<string, string>>({});
 
@@ -3561,6 +3489,31 @@ export default function App() {
     setLegacyImportOpen(true);
   };
 
+  const openSettings = (section: SettingsSection = 'theme'): void => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  };
+
+  // 检查更新：S4 接入真实更新检测前的占位回调（给明确提示，不报错、不发请求）。
+  const handleCheckUpdate = (): void => {
+    setToast('更新检查将在后续版本接入');
+  };
+
+  // 外部链接：统一走主进程白名单校验后的 app.openExternal（仅允许 https://github.com/CR903/SqlDiff*）。
+  const handleOpenExternal = async (url: string): Promise<void> => {
+    try {
+      const api = (window as unknown as { sqldiff?: SqlDiffApi }).sqldiff;
+      if (!api?.app?.openExternal) {
+        setToast('当前为预览模式，无法打开外部链接');
+        return;
+      }
+      const ok = await api.app.openExternal(url);
+      if (!ok) setToast('该链接不在允许的外部链接白名单内');
+    } catch (e) {
+      setToast(`打开链接失败：${sanitizeIpcError(e)}`);
+    }
+  };
+
   // SQL 联动：新结果 / Preflight 结果变化时清空已应用改写（id 复用但 SQL 可能已变，避免错套）。
   useEffect(() => {
     setSuggestedSqlOverrides({});
@@ -3690,44 +3643,30 @@ export default function App() {
     }
   };
 
+  const resolvedTheme = resolveTheme(appearance.themeMode, systemPrefersDark);
+
   return (
     <div className="app">
-      <header className="topbar">
-        <div className="brand">
-          <GitCompareArrows size={18} aria-hidden="true" />
-        </div>
-        <div className="title">
-          SqlDiff 桌面版 <span className="subtitle">离线可用 · 只读对比不执行</span>
-        </div>
-        <div className="topbar-right">
-          {/* 临时主题切换入口（本任务验证用；S2 顶部栏主题菜单与设置抽屉会替换并删除此控件） */}
-          <label className="theme-quick">
-            主题
-            <select
-              aria-label="主题"
-              value={appearance.themeMode}
-              onChange={(e) => setThemeMode(e.target.value as ThemeMode)}
-            >
-              <option value="dark">深色</option>
-              <option value="light">浅色</option>
-              <option value="system">跟随系统</option>
-            </select>
-          </label>
-          <span>深色智能化</span>
-          <span className="dot" />
-          <button
-            className="link-btn"
-            onClick={() => setPreflightHistoryOpen(true)}
-            title="查看历次 Preflight 报告，对比 verdict 变化 + issues 新增 / 消失 / 等级变化（同库任意两次）"
-          >
-            <History size={13} aria-hidden="true" />
-            Preflight 历史
-          </button>
-          <span>
-            <kbd>⌘/Ctrl</kbd> + <kbd>Enter</kbd> 对比
-          </span>
-        </div>
-      </header>
+      <Topbar
+        nodes={nodes}
+        nodesLoading={nodesLoading}
+        onOpenGroups={() => setGroupModalOpen(true)}
+        onNewNode={() => setNodeModal({ editingId: null })}
+        onImportFile={handleImportFile}
+        onImportLegacy={handleImportLegacy}
+        onExportJSON={() => void handleExport()}
+        onExportDbeaver={() => setExportTarget('dbeaver')}
+        onExportDatagrip={() => setExportTarget('datagrip')}
+        onOpenPreflightHistory={() => setPreflightHistoryOpen(true)}
+        onOpenSettings={openSettings}
+        onCheckUpdate={handleCheckUpdate}
+        updateBusy={false}
+        updateBadge={false}
+        themeMode={appearance.themeMode}
+        resolvedTheme={resolvedTheme}
+        onSetThemeMode={setThemeMode}
+        onOpenGithub={() => void handleOpenExternal('https://github.com/CR903/SqlDiff')}
+      />
 
       <main className={leftCollapsed ? 'layout left-collapsed' : 'layout'}>
         <NodeLibrary
@@ -3744,16 +3683,9 @@ export default function App() {
           onPick={assignNode}
           onToggleStar={toggleStar}
           onRestoreHistory={restoreHistory}
-          onNewNode={() => setNodeModal({ editingId: null })}
-          onOpenGroups={() => setGroupModalOpen(true)}
           onEditNode={(id) => setNodeModal({ editingId: id })}
           onRemoveNode={handleRemoveNode}
           onTestNode={handleTestNode}
-          onExport={() => void handleExport()}
-          onExportDbeaver={() => setExportTarget('dbeaver')}
-          onExportDatagrip={() => setExportTarget('datagrip')}
-          onImportFile={handleImportFile}
-          onImportLegacy={handleImportLegacy}
         />
 
         <section className="pane-center">
@@ -3998,6 +3930,21 @@ export default function App() {
           onToast={setToast}
         />
       )}
+      <SettingsDrawer
+        open={settingsOpen}
+        section={settingsSection}
+        onSectionChange={setSettingsSection}
+        onClose={() => setSettingsOpen(false)}
+        appearance={appearance}
+        resolvedTheme={resolvedTheme}
+        onSetThemeMode={setThemeMode}
+        onSetAccent={setAccent}
+        onOpenNodeGroups={() => {
+          setSettingsOpen(false);
+          setGroupModalOpen(true);
+        }}
+        onOpenExternal={(url) => void handleOpenExternal(url)}
+      />
       {scenarioModalOpen && (
         <ScenarioModal
           scenarios={scenarios}

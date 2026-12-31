@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, session } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, session, shell } from 'electron';
 import type { Pool } from 'mysql2/promise';
 import type {
   ConnTestResult,
@@ -29,6 +29,7 @@ import {
 } from './store-json';
 import { Vault, parseLegacyConnectionString, type SafeStorageLike } from './vault';
 import { closeAll, createMysqlPool, testConnection } from './connection';
+import { openAllowedExternal } from './external-link';
 import { registerWillDownload } from './download';
 import { parseSaveRequest, saveFiles } from './save-file';
 import { listTables } from './metadata';
@@ -296,6 +297,10 @@ function registerIpc(): void {
   registerHistoryIpc();
   // 审查报告 manifest 头部需要应用版本（renderer 无法直接读 package.json）。
   ipcMain.handle('app.version', () => app.getVersion());
+  // 外部链接（关于页 GitHub / Issues 等）：白名单校验通过才触发 shell.openExternal；非法返回 false。
+  ipcMain.handle('app.open-external', (_event, url: unknown) =>
+    openAllowedExternal(url, (target) => shell.openExternal(target)),
+  );
   // 数据对比取消：进行中的 compare.run 分页循环经 AbortSignal 中断。
   let dataAbort: AbortController | null = null;
   ipcMain.handle('compare.cancel', () => {

@@ -21,6 +21,7 @@ apps/desktop/
 │   ├── preflight-collect.ts  # (v1 preflight) six read-only collectors
 │   ├── preflight-run.ts      # (v1 preflight) 8-stage orchestration + PreflightRequest/PreflightExportResult
 │   ├── download.ts           # will-download save-path policy
+│   ├── external-link.ts      # GitHub-only external URL allowlist + opener wrapper
 │   └── converters/           # DBeaver exporter + future third-party importers
 ├── src-core/                 # deterministic comparison/filter/risk logic
 │   ├── types.ts              # cross-process domain contracts

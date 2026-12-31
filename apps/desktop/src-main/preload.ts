@@ -142,6 +142,8 @@ export interface SqlDiffApi {
   app: {
     /** 应用版本（package.json version，审查报告头部用）。 */
     version: () => Promise<string>;
+    /** 打开白名单内的外部链接（仅 https://github.com/CR903/SqlDiff*）；非法 URL 返回 false。 */
+    openExternal: (url: string) => Promise<boolean>;
   };
 }
 
@@ -203,6 +205,8 @@ const api: SqlDiffApi = {
   },
   app: {
     version: () => ipcRenderer.invoke('app.version') as Promise<string>,
+    openExternal: (url: string) =>
+      ipcRenderer.invoke('app.open-external', url) as Promise<boolean>,
   },
 };
 

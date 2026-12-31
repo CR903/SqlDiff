@@ -10,7 +10,7 @@ There are no project-specific `use*.ts` hooks and no `src-renderer/hooks/` direc
 - `DataOptionsInputs` keeps editable strings local and synchronizes them when normalized store values change;
 - `DataSection` keeps pending table selections local;
 - `NodeModal` owns its form and async flags;
-- `NodeLibrary` uses a `useRef<HTMLInputElement>` for the hidden file picker.
+- `Topbar` uses a `useRef<HTMLInputElement>` / hidden input for the node JSON import file picker (moved out of `NodeLibrary` when the topbar actions were introduced).
 
 Do not invent a custom-hook convention merely to move a few lines. A future shared stateful renderer behavior may become a `use<Capability>` hook, but that would be a new structure and should include focused tests.
 
