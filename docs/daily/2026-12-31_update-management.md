@@ -26,7 +26,7 @@
 | `apps/desktop/src-renderer/update-text.ts` / `update-settings-panel.tsx` | 新建：更新文案纯函数、更新管理面板与更新提示弹窗 |
 | `apps/desktop/src-renderer/store.ts` / `App.tsx` / `styles.css` | 修改：update 状态/动作、订阅、顶部栏与设置接入、弹窗样式（提交仅含 S4 改动） |
 | `apps/desktop/package.json` / `package-lock.json` | 修改：新增 `electron-updater@^6.8.11` |
-| `apps/desktop/electron-builder.yml` | 修改：GitHub publish + `artifactName`（含版本/架构） |
+| `apps/desktop/electron-builder.yml` | 修改：GitHub publish（含 `releaseType: release`，避免默认 Draft）+ `artifactName`（含版本/架构） |
 | `.github/workflows/release.yml` | 新建：tag `v*` 构建并发布 Releases |
 | `apps/desktop/tests/{core,main,renderer}/…` | 新建：release/update-manager/update-ui/store-update 80 项测试 |
 | `.trellis/spec/backend/update-release.md` 及 backend/frontend spec | 新建/修改：更新发布契约与测试/打包说明 |

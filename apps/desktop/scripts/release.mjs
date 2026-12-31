@@ -167,7 +167,7 @@ function main() {
     console.log(`  - 手动推送：git push origin main && git push origin ${tag}`);
   } else {
     console.log(`  - GitHub Actions 将开始构建并发布：${ACTIONS_URL}`);
-    console.log(`  - 工作流完成后到 Releases 确认发布（Draft 需点 Publish，且不要勾选 Pre-release）：${RELEASES_URL}`);
+    console.log(`  - 工作流完成后到 Releases 确认产物已发布（releaseType=release，无需手动 Publish）：${RELEASES_URL}`);
   }
 }
 

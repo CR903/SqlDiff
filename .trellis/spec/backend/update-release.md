@@ -51,7 +51,7 @@ isAllowedDownloadUrl(raw: unknown): boolean;
 
 ### Packaging / release
 
-- `electron-builder.yml`: `publish: { provider: github, owner: CR903, repo: SqlDiff }`; explicit `artifactName` with `${version}-${arch}` for mac/win so `pickReleaseAsset` can select by arch (verified: `SqlDiff-<v>-arm64.dmg`, `SqlDiff-<v>-x64.dmg`, `latest-mac.yml`).
+- `electron-builder.yml`: `publish: { provider: github, owner: CR903, repo: SqlDiff, releaseType: release }`; `releaseType: release` is required because electron-builder's GitHub publisher defaults to **draft** releases, and the app's update check uses `GET /releases/latest` which ignores drafts/pre-releases. Explicit `artifactName` with `${version}-${arch}` for mac/win so `pickReleaseAsset` can select by arch (verified: `SqlDiff-<v>-arm64.dmg`, `SqlDiff-<v>-x64.dmg`, `latest-mac.yml`).
 - `.github/workflows/release.yml`: on push tag `v*`, `permissions: contents: write`, matrix windows-latest / macos-latest, Node 20, `npm ci` + `npm run build` in `apps/desktop`, `npx electron-builder --publish always --win` / `--mac` with `GH_TOKEN: secrets.GITHUB_TOKEN` and `CSC_IDENTITY_AUTO_DISCOVERY=false`; no signing certs/secrets in repo.
 
 ## 3. Contracts
