@@ -273,7 +273,7 @@ describe('runSync 应用合并结果', () => {
 describe('自动同步调度（防抖 / 最小间隔）', () => {
   it('配置、autoSync 开启时：场景变更防抖 2s 触发一次自动同步，应用结果后不循环', async () => {
     vi.useFakeTimers();
-    vi.setSystemTime(Date.parse('2026-12-31T10:00:00.000Z'));
+    vi.setSystemTime(Date.parse('2031-01-01T00:00:00.000Z'));
     useDesktopStore.setState({ syncStatus: { ...STATUS, lastSyncAt: undefined } });
     const store = useDesktopStore.getState();
     store.saveScenario({
@@ -351,9 +351,9 @@ describe('自动同步调度（防抖 / 最小间隔）', () => {
 
   it('距上次同步不足 10s 时延后到最小间隔', async () => {
     vi.useFakeTimers();
-    vi.setSystemTime(Date.parse('2026-12-31T10:00:00.000Z'));
+    vi.setSystemTime(Date.parse('2031-01-01T00:00:00.000Z'));
     useDesktopStore.setState({
-      syncStatus: { ...STATUS, lastSyncAt: '2026-12-31T09:59:55.000Z' },
+      syncStatus: { ...STATUS, lastSyncAt: '2030-12-31T23:59:55.000Z' },
     });
     useDesktopStore.getState().setThemeMode('light');
     await vi.advanceTimersByTimeAsync(2100);
