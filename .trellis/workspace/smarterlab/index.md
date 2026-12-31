@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 27
+- **Total Sessions**: 28
 - **Last Active**: 2026-12-31
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~693 | Active |
+| `journal-1.md` | ~721 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 28 | 2026-12-31 | 场景任务板后续优化（布局、折叠、风险、启停、Popover、分页复制） | `cc54f9d`, `79bebb2`, `ee9cbb6`, `322d7f1`, `b9cb8fa`, `075f0fc`, `099efea` | `main` |
 | 27 | 2026-12-31 | 结构筛选重构为场景任务板 | `860c6f4` | `main` |
 | 26 | 2026-10-05 | 契约落地：补齐已声明但未兑现的测试（父 + 二子任务） | `7975810`, `ae54fe4` | `main` |
 | 25 | 2026-10-05 | 补齐 9 个零直测导出的契约测试 | `7975810` | `main` |

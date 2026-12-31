@@ -691,3 +691,31 @@ sql-linkage：`deriveSuggestedEdits`/`applySuggestedEdit` 纯函数 + executive"
 ### Status
 
 [OK] **Completed**
+
+
+## Session 28: 场景任务板后续优化（布局、折叠、风险、启停、Popover、分页复制）
+<!-- trellis-session: v=2 fp=cbab9bec9994f4e5 -->
+
+**Date**: 2026-12-31
+**Task**: 场景任务板后续优化（布局、折叠、风险、启停、Popover、分页复制）
+**Branch**: `main`
+
+### Summary
+
+场景弹窗大气化与任务板滚动/风险说明/场景快照、对比区圆弧折叠与回弹、左栏折叠无重叠、任务卡撑满与场景分隔、场景启停与规则 Popover、SQL 分页滚动加载与超大内容复制拦截；948 项单测全绿；归档 12-31-taskboard-layout-scroll
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `cc54f9d` | fix(ui): 场景弹窗大气化与任务板滚动/风险说明/场景快照优化 |
+| `79bebb2` | feat(ui): 对比配置区增加圆弧收起/展开按钮，扩大任务板查看区域 |
+| `ee9cbb6` | fix(ui): 修复场景任务卡重叠并支持节点库回弹收起/展开 |
+| `322d7f1` | fix(ui): 缩小对比配置折叠按钮并使其与卡片底边对齐 |
+| `b9cb8fa` | fix(ui): 任务卡恢复撑满高度，优化节点库折叠按钮/回弹与收起摘要，精简界面文案 |
+| `075f0fc` | feat(ui): 场景支持启用/停用，对比场景 hover 显示规则 Popover |
+| `099efea` | feat(ui): 任务卡 SQL 分页滚动加载，复制全量并对超大内容引导导出 |
+
+### Status
+
+[OK] **Completed**
