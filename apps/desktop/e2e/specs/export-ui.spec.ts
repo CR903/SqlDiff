@@ -16,13 +16,14 @@ import { preflightFileNames } from '../../src-core/preflight';
 import type { PreflightReport } from '../../src-core/preflight-types';
 
 /**
- * 导出 UI 全链路 E2E：真实比较 → 运行 Preflight → 导出 Preflight 报告 → 导出审查报告。
+ * 导出 UI 全链路 E2E：选场景 → 真实比较 → 任务卡运行 Preflight → 导出 Preflight 报告
+ * → 任务卡审查预览 → 导出审查报告。
  *
  * ## 为什么必须做「真实比较」
  *
- * `导出 Preflight 报告` 读的是 renderer 的 React state `lastPreflightResult`
- * （App.tsx `handleExportPreflight`），而 `运行 Preflight` 的门控是
- * `resultSource === 'real' && lastCompareRequest != null && !comparing && items.some(table)`。
+ * `导出 Preflight 报告` 读的是 renderer store 中按任务卡 key 保存的 `preflightResults`
+ * （App.tsx `handleExportPreflight`），而任务卡 Preflight 的门控是
+ * `resultSource === 'real' && lastCompareRequest != null && !comparing && 卡内含 table DDL`。
  * 已有的 `preflight-on-mysql-*.spec.ts` 全走 `page.evaluate(() => api.preflight.run(...))`，
  * **API 直调既不设这个 state 也不满足门控**，因此它们验证不到 UI 层。
  * 所以本 spec 必须自己驱动一次真实比较 —— 这也是 AC5 的要求。
@@ -283,36 +284,37 @@ test.describe('导出 UI E2E：对比 → Preflight → 两个导出', () => {
     await expect(compareBtn).toBeEnabled();
     await compareBtn.click();
 
-    // 「运行 Preflight」变可用 == 真实比较完成 **且** 至少 1 条表级 DDL 项
-    // （canRunPreflight 的两个真实结果前置条件，一个断言同时覆盖）。
+    // 任务板：fixture 只给已有表加了字段 → 「字段变更 / 新增字段」任务卡应有 1 条表级 DDL。
+    // 该卡 Preflight 可用 == 真实比较完成 **且** 卡内至少 1 条表级 DDL 项。
     //
-    // 用 poll 而不是裸 toBeEnabled：比较失败时 preflightBtn 会一直 disabled，
+    // 用 poll 而不是裸 toBeEnabled：比较失败时按钮会一直 disabled 或卡片不存在，
     // 裸断言只会抛一句「元素未 enabled」。把错误卡文案一起带进返回值，
     // 失败时能直接看出是连不上库还是权限问题。
-    const preflightBtn = page.getByRole('button', { name: '运行 Preflight' });
+    const addColumnCard = page.locator('.task-card', { hasText: '新增字段' }).first();
+    const preflightBtn = addColumnCard.getByRole('button', { name: 'Preflight', exact: true });
     await expect
       .poll(
         async () => {
-          if (await preflightBtn.isEnabled()) return 'ready';
+          if (await preflightBtn.isEnabled().catch(() => false)) return 'ready';
           const alert = await page.locator('.result-error').first().innerText().catch(() => '');
           return alert ? `error-card: ${alert.replace(/\s+/g, ' ').slice(0, 200)}` : 'comparing';
         },
-        { timeout: 120_000, intervals: [250], message: '等待真实比较完成（运行 Preflight 变可用）' },
+        { timeout: 120_000, intervals: [250], message: '等待真实比较完成（新增字段任务卡 Preflight 可用）' },
       )
       .toBe('ready');
 
-    // 差异表确实渲染出了这张表的一条**表级**差异行
-    // （排除「比较成功但零差异」——那种情况同样满足门控提示，是假阳性）。
-    const diffRow = page.locator('.diff-table tbody tr', { hasText: COMPARE_FIXTURE_TABLE });
-    await expect(diffRow).toHaveCount(1);
-    await expect(diffRow.locator('.badge.b-obj')).toHaveText('table');
+    // 任务板确实渲染出这张表的一条**表级**新增字段 SQL
+    // （排除「比较成功但零差异」——那种情况同样满足卡片存在，是假阳性）。
+    await expect(addColumnCard.locator('.task-rule-label')).toHaveText('新增字段');
+    await expect(addColumnCard.locator('.task-sql-view')).toContainText(/ADD\s+COLUMN/i);
 
-    // 审查报告导出入口可用（这条路径若被 demo 结果污染，导出的就是假产物）。
-    await expect(page.getByRole('button', { name: '导出审查报告' })).toBeEnabled();
+    // 审查入口可用（这条路径若被 demo 结果污染，导出的就是假副本产物）。
+    const reviewBtn = addColumnCard.getByRole('button', { name: '审查', exact: true });
+    await expect(reviewBtn).toBeEnabled();
 
-    // --- 4. 真实点击运行 Preflight ---
+    // --- 4. 真实点击运行 Preflight（每卡独立）---
     await preflightBtn.click();
-    const verdict = page.locator('[role="status"][aria-live="polite"]');
+    const verdict = addColumnCard.locator('[role="status"][aria-live="polite"]');
     await verdict.waitFor({ state: 'visible', timeout: 120_000 });
     // verdict badge 的 a11y 契约（frontend/quality-guidelines.md 要求 CDP 断言两个属性）。
     await expect(verdict).toHaveAttribute('aria-live', 'polite');
@@ -320,7 +322,7 @@ test.describe('导出 UI E2E：对比 → Preflight → 两个导出', () => {
     // --- 5. 真实点击导出 Preflight 报告 ---
     const [pfToast] = await Promise.all([
       waitForToast(page, '已导出 Preflight 报告'),
-      page.locator('.preflight-export-btn').click(),
+      addColumnCard.locator('.preflight-export-btn').click(),
     ]);
     // 成功 toast 必须带真实落盘目录（quality-guidelines：never report an optimistic 已导出）。
     expect(pfToast).toContain(downloadsDir);
@@ -354,10 +356,13 @@ test.describe('导出 UI E2E：对比 → Preflight → 两个导出', () => {
     expect(pfMdText).toContain(`./${pfDetailName}`);
     expect(pfDetailText).toContain(`./${pfMdName}`);
 
-    // --- 7. 真实点击导出审查报告（同一次比较的产物，spec 要求 same harness run）---
+    // --- 7. 真实点击「审查」→ 预览弹窗 → 导出审查报告（按卡收窄，spec 要求 same harness run）---
+    await reviewBtn.click();
+    const reviewDialog = page.getByRole('dialog', { name: '审查报告预览' });
+    await reviewDialog.waitFor({ state: 'visible', timeout: 10_000 });
     const [mfToast] = await Promise.all([
       waitForToast(page, '已导出审查报告'),
-      page.getByRole('button', { name: '导出审查报告' }).click(),
+      reviewDialog.getByRole('button', { name: '导出 JSON + Markdown' }).click(),
     ]);
     expect(mfToast).toContain(downloadsDir);
 

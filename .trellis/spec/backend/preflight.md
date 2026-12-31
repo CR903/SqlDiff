@@ -488,7 +488,7 @@ ReviewManifest 描述「差异是什么」，PreflightReport 描述「应用差�
 | Markdown 面向 | 人工交接 | 人工交接（Fact/Inference/Unknown 三段） |
 | 脱敏 | DML 行值 `'***'` / 数字 `0` | 无秘密、无行值、无 SHOW GRANTS 原文 |
 | 执行入口 | 无 | 无 |
-| UI 入口 | `导出审查报告` 按钮 | `运行 Preflight` 按钮（独立按钮，不联动 manifest） |
+| UI 入口 | 任务卡「审查」预览弹窗内导出 JSON + Markdown | 任务卡「Preflight」按钮（每卡独立，不联动 manifest） |
 
 两者互补，不合并；用户交接时经常分开使用（PRD Q2 已定）。字段级脱敏原则一致（无秘密、无行值），但**脱敏器规则不共用**：ReviewManifest 的 `redactDmlSql` 只处理 DML 字符串，Preflight 不产生行值所以不需要红脱敏器。
 
@@ -679,9 +679,9 @@ report → deriveSuggestedEdits → 预览 diff（原文 → 建议）→ window
   → 待导出 DDL 文本替换（suggestedSqlOverrides，key 为 diffItemId）→ 可撤销
 ```
 
-- `PreflightSuggestions` 卡片挂在中栏 DiffTable 之后（`lastPreflightResult && !resultError` 才渲染；无建议返回 null，界面保持安静）；
-- `SqlPreview` 改吃 `effectiveTabItems`（tabItems 叠加 overrides）；DiffTable 行保持原文，交付物默认不变；
-- 新比较（`items` / `lastPreflightResult` 变化）清空 overrides，避免 id 复用错套；
+- `PreflightSuggestions` 渲染在对应任务卡内（仅该卡 `preflightResults[cardKey]` 存在且无建议时返回 null，界面保持安静）；
+- 任务卡展示 `effectiveItems`（规则命中项叠加 `suggestedSqlOverrides`）的预览/复制/导出/审查；Preflight 仍按原始规则命中项运行；
+- 新比较（`items` 变化）或 Preflight 结果变化清空 overrides；场景规则变更时 store 清空 `preflightResults`/`preflightRunningKey`，避免 id 复用错套；
 - 匹配不上（SQL 已变化 / 已含 ALGORITHM / 对应 DDL 不在结果中）禁用应用按钮，不硬套。
 
 ### 16.5 边界与回滚

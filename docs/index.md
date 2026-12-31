@@ -4,6 +4,12 @@
 
 用法说明见 [`README.md`](./README.md)，日志模板见 [`template.md`](./template.md)。
 
+## 2026-12
+
+| 日期 | 任务 | 一句话 |
+|---|---|---|
+| 2026-12-31 | [scenario-taskboard](./daily/2026-12-31_scenario-taskboard.md) | 结构筛选重构为可配置场景任务板：场景驱动对比范围，每规则一卡横向滚动，按卡复制/导出/审查/Preflight；移除右栏与旧差异表，修复左栏横向溢出；941 项全绿 + 浏览器/Electron smoke |
+
 ## 2026-10
 
 | 日期 | 任务 | 一句话 |

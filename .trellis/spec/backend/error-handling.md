@@ -47,7 +47,7 @@ There is no HTTP error response. Main-process failures reject the `ipcRenderer.i
 
 ## Renderer Handoff
 
-Electron prefixes rejected invokes with `Error invoking remote method ...`. Never show a raw caught value. Pass renderer-facing failures through `sanitizeIpcError` from `src-core/ipc-error.ts`, as done by `refreshDataTables`, `NodeModal`, App node/file actions, and the `SqlPreview` export handler.
+Electron prefixes rejected invokes with `Error invoking remote method ...`. Never show a raw caught value. Pass renderer-facing failures through `sanitizeIpcError` from `src-core/ipc-error.ts`, as done by `refreshDataTables`, `NodeModal`, App node/file actions, and the `TaskCard` export / review handlers.
 
 Avoid:
 

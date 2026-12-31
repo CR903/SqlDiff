@@ -4,8 +4,9 @@
 
 There are no project-specific `use*.ts` hooks and no `src-renderer/hooks/` directory. Hooks are used locally where the state belongs:
 
-- `App` owns global selectors, initial refresh effects, the toast timer, the Cmd/Ctrl+Enter listener, and memoized filtering;
-- `SqlPreview` memoizes export/highlight output;
+- `App` owns global selectors, initial refresh effects, the toast timer, the Cmd/Ctrl+Enter listener, and memoized scenario/effective-item derivations;
+- `TaskCard` memoizes its capped preview/export highlight output;
+- `ScenarioModal` owns its scenario draft/error state and syncs the draft when the scenario list is replaced;
 - `DataOptionsInputs` keeps editable strings local and synchronizes them when normalized store values change;
 - `DataSection` keeps pending table selections local;
 - `NodeModal` owns its form and async flags;
@@ -22,10 +23,10 @@ Do not invent a custom-hook convention merely to move a few lines. A future shar
 
 ## Memoization and Dependencies
 
-- Build memo stages from stable primitives/state, as `App` does with `byKw -> byObj -> byAspect -> tabItems`.
-- Include every referenced value that can change. `SqlPreview.exportText` intentionally depends on `tabItems`, `selectedId`, `aName`, and `bName`, not the freshly allocated `current` array; its comment records that reason.
+- Build memo stages from stable primitives/state, as `App` does with `items + suggestedSqlOverrides -> effectiveItems -> scenarioGroups`.
+- Include every referenced value that can change. `TaskCard` preview memo depends on the card's items and `aName`/`bName`; `App`'s scenario derivations depend on `scenarios` / `selectedScenarioIds` and `effectiveItems`.
 - Do not put a new object/array reference created during render into a dependency unless it is itself the intended trigger. A common source of accidental repeated work is adding an inline filtered list or callback to a `useMemo`/`useEffect` dependency.
-- Keep pure calculations in `node-filter.ts` or `src-core` when they do not need React; `visibleNodes`, `verbOf`, and `postFilterResult` are directly testable examples.
+- Keep pure calculations in `node-filter.ts` or `src-core` when they do not need React; `visibleNodes` and `src-core/scenario.ts` (`scenarioObjectOf`/`scenarioActionOf`/`buildScenarioTaskCards`/`requiredScopesForScenarios`) are directly testable examples.
 
 ## Data Fetching
 

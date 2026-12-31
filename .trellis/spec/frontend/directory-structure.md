@@ -19,7 +19,7 @@ apps/desktop/
 └── src-main/preload.ts                # typed contextBridge API and renderer-facing inputs
 ```
 
-There is intentionally no `pages/`, `routes/`, `components/`, `hooks/`, or CSS-module tree. The current UI is small enough that named components live together in `src-renderer/App.tsx`: `NodeLibrary`, `NodeCard`, `HistoryRow`, `Slot`, `CompareSlots`, `DiffTable`, `DataOptionsInputs`, `DataSection`, `SqlPreview`, `DBeaverExportModal`, and `NodeModal`.
+There is intentionally no `pages/`, `routes/`, `components/`, `hooks/`, or CSS-module tree. The current UI is small enough that named components live together in `src-renderer/App.tsx`: `NodeLibrary`, `NodeCard`, `HistoryRow`, `Slot`, `CompareSlots`, `ScenarioModal`, `ScenarioTaskBoard`, `TaskCard`, `ReviewPreviewModal`, `PreflightSuggestions`, `DataOptionsInputs`, `DataSection`, `ExportModal`, `NodeModal`, `LegacyImportModal`, and `PreflightHistoryModal`. Scenario semantics live in `src-core/scenario.ts` and are shared with core tests.
 
 ## Placement Rules
 
@@ -41,6 +41,6 @@ Do not import runtime code from `src-main/main.ts`, `connection.ts`, `metadata.t
 
 - React components and local component types use PascalCase.
 - Hooks use React's `useX` form; there are currently no project-specific custom hook files.
-- Helpers and store actions use camelCase. Constants and exported filter collections use uppercase names such as `VERB_CHIPS` and `OBJECT_CHIPS`.
+- Helpers and store actions use camelCase. Constants and exported scenario collections use uppercase names such as `SCENARIO_OBJECTS`, `SCENARIO_ACTIONS`, and `DEFAULT_SCENARIOS`.
 - Non-component modules are kebab-case (`node-filter.ts`); component files use PascalCase (`App.tsx`), and tests are `<module>.test.ts` under `tests/renderer/`, not colocated.
 - CSS classes are semantic kebab-case (`diff-row`, `drop-alert`, `data-status-row`) and are defined in `styles.css`, not inline as ad hoc style objects except for a few dynamic widths/colors.

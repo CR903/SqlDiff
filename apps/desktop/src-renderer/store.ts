@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { ChangeType,
+import type {
   CompareRequest,
   CompareStats,
   CompareVisibility,
@@ -10,17 +10,24 @@ import type { ChangeType,
   ExportJSON,
   HistoryEntry,
   NodeMeta,
-  ObjectType,
-  ObjectTypeWithData,
   ResultSource,
   SecretBundle,
-  StmtAspect,
   StructureCoverage,
-  Verb,
 } from '../src-core/types';
 import type { PreflightReport } from '../src-core/preflight-types';
 import { getSummary } from '../src-core/preflight';
 import { sanitizeIpcError } from '../src-core/ipc-error';
+import {
+  defaultScenarios,
+  duplicateScenario as duplicateScenarioOf,
+  parseStoredScenarios,
+  parseStoredSelectedScenarioIds,
+  requiredScopesForScenarios,
+  resolveSelectedScenarioIds,
+  serializeSelectedScenarioIds,
+  serializeStoredScenarios,
+  type Scenario,
+} from '../src-core/scenario';
 import {
   DEFAULT_BATCH_ROWS,
   DEFAULT_INSERT_BATCH,
@@ -45,21 +52,11 @@ import type {
 import { runDemoCompare } from './demo';
 
 export type LeftTab = 'all' | 'hist' | 'mine' | 'fav';
-export type DiffFilter = 'ALL' | ChangeType;
 export type SlotId = 'A' | 'B';
-/** R4 对象多选（含数据行 'data'；'ALL'/空数组/选满 = 不限，组内 OR、组间 AND）。 */
-export type ObjectTypeFilter = 'ALL' | ObjectTypeWithData[];
-/** R4 切面多选（INDEX chip 等；'ALL'/空数组/选满 = 不限，组内 OR）。 */
-export type AspectFilter = 'ALL' | StmtAspect[];
-/** R7 动词桶过滤（CREATE/DROP/ALTER/INSERT/UPDATE/DELETE 多选；'ALL' = 不限），与对象/切面/Tab/关键字正交 AND。 */
-export type VerbFilter = 'ALL' | Verb[];
-/** 动词 chips 行展示的六桶（OTHER 无桶，不可点选）。 */
-export const VERB_CHIPS: Verb[] = ['CREATE', 'DROP', 'ALTER', 'INSERT', 'UPDATE', 'DELETE'];
-/** 对象 chips（含数据；回落 ALL 判定用）与切面全集（回落 ALL 判定用）。 */
-export const OBJECT_CHIPS: ObjectTypeWithData[] = ['table', 'view', 'procedure', 'function', 'data'];
-export const ASPECT_ALL: StmtAspect[] = ['column', 'primary', 'index', 'table', 'routine', 'data'];
 
 const LAST_COMBO_KEY = 'sqldiff.lastCombo';
+const SCENARIOS_KEY = 'sqldiff.scenarios.v1';
+const SELECTED_SCENARIOS_KEY = 'sqldiff.selectedScenarios.v1';
 
 function meta(
   id: string,
@@ -133,6 +130,44 @@ function writeLastCombo(aId: string | null, bId: string | null): void {
   }
 }
 
+function readStoredScenarios(): Scenario[] {
+  try {
+    const parsed = parseStoredScenarios(localStorage.getItem(SCENARIOS_KEY));
+    return parsed ?? defaultScenarios();
+  } catch {
+    return defaultScenarios();
+  }
+}
+
+function writeStoredScenarios(scenarios: Scenario[]): void {
+  try {
+    localStorage.setItem(SCENARIOS_KEY, serializeStoredScenarios(scenarios));
+  } catch {
+    // 离线存储失败不阻塞。
+  }
+}
+
+function readStoredSelectedIds(scenarios: Scenario[]): string[] {
+  try {
+    const parsed = parseStoredSelectedScenarioIds(localStorage.getItem(SELECTED_SCENARIOS_KEY));
+    return resolveSelectedScenarioIds(parsed, scenarios);
+  } catch {
+    // 读取失败按「未存过」处理，与首次启动默认（不含纯数据场景）保持一致。
+    return resolveSelectedScenarioIds(null, scenarios);
+  }
+}
+
+function writeStoredSelectedIds(ids: string[]): void {
+  try {
+    localStorage.setItem(SELECTED_SCENARIOS_KEY, serializeSelectedScenarioIds(ids));
+  } catch {
+    // 离线存储失败不阻塞。
+  }
+}
+
+const initialScenarios = readStoredScenarios();
+const initialSelectedScenarioIds = readStoredSelectedIds(initialScenarios);
+
 /** 数据逐表状态 -> 中文（进度条文本用）。 */
 function tableStatusText(status: string): string {
   if (status === 'running') return '对比中';
@@ -154,10 +189,11 @@ interface DesktopState {
   /** 对比槽 A/B（存节点 id） */
   slotA: string | null;
   slotB: string | null;
-  scopes: ObjectType[];
+  /** 场景配置（可增删改；localStorage 持久化，仅名称/规则，无秘密）。 */
+  scenarios: Scenario[];
+  /** 当前选中的场景 id（多选；驱动对比范围与任务板卡片）。 */
+  selectedScenarioIds: string[];
   tableFilter: string;
-  /** 数据对比开关（范围勾选“数据”，与结构四项并列）。 */
-  includeData: boolean;
   /** 数据表映射（同名自动 + 手动改 B 下拉；空则服务端按同名交集跑）。 */
   dataPairs: DataTablePair[];
   /** A/B 表清单（映射下拉选项，载入后填充）。 */
@@ -171,26 +207,18 @@ interface DesktopState {
   dataBatchRows: number;
   dataThreshold: number;
   dataInsertBatch: number;
-  /** 差异 focus：当前 Tab + 对象/切面多选过滤 + 选中行 */
-  diffFilter: DiffFilter;
-  objectTypeFilter: ObjectTypeFilter;
-  /** R4 切面多选（INDEX chip 等），跨对比保留（派生过滤自动生效）。 */
-  aspectFilter: AspectFilter;
-  /** R7 动词桶（多选 chips，空/'ALL' = 不限；与对象/切面/Tab 正交 AND，单表统一约束）。 */
-  verbFilter: VerbFilter;
   items: DiffItem[];
-  selectedId: string | null;
   /** 上次结果的差异统计（manifest 导出用；与 items 同批替换）。 */
   stats: CompareStats | null;
   /** 上次真实成功比较的请求（审查报告导出用）；demo/失败路径清空。 */
   lastCompareRequest: CompareRequest | null;
   /**
-   * 最近一次 Preflight 结果（v1 只在内存里，不落盘；用于重新展示与导出）。
-   * 仅真实比较后可生成，无后端/无后端不可用状态清空。
+   * 按任务卡保存的 Preflight 结果（key = `${scenarioId}:${ruleId}`）。
+   * 仅内存、不落盘；新对比/场景规则变更时清空，避免旧报告错位。
    */
-  lastPreflightResult: PreflightReport | null;
-  /** Preflight 是否运行中（与 comparing 并列，用于 UI 禁用按钮）。 */
-  preflightRunning: boolean;
+  preflightResults: Record<string, PreflightReport>;
+  /** 正在运行 Preflight 的任务卡 key（null = 无运行中）。 */
+  preflightRunningKey: string | null;
   /** 对比进度 */
   comparing: boolean;
   progress: string;
@@ -222,19 +250,17 @@ interface DesktopState {
   setSlot: (which: SlotId, id: string | null) => void;
   swapSlots: () => void;
   clearSlots: () => void;
-  toggleScope: (s: ObjectType) => void;
+  /** 场景选择开关（多选；写 localStorage）。 */
+  toggleScenarioSelected: (id: string) => void;
+  setSelectedScenarioIds: (ids: string[]) => void;
+  /** 保存场景（按 id upsert；写 localStorage 并清空按卡 Preflight 结果）。 */
+  saveScenario: (scenario: Scenario) => void;
+  /** 复制场景（新 id / 新规则 id；选中副本）。 */
+  duplicateScenarioById: (id: string) => void;
+  removeScenario: (id: string) => void;
+  /** 恢复内置默认场景并全选。 */
+  resetScenarios: () => void;
   setTableFilter: (v: string) => void;
-  setDiffFilter: (f: DiffFilter) => void;
-  setObjectTypeFilter: (f: ObjectTypeFilter) => void;
-  setAspectFilter: (f: AspectFilter) => void;
-  setVerbFilter: (f: VerbFilter) => void;
-  /** 对象 chip 开关：点选增删单个对象（含数据）；清空或选满五类时回落 'ALL'。 */
-  toggleObjectType: (o: ObjectTypeWithData) => void;
-  /** 切面 chip 开关：点选增删单个切面；清空或选满全集时回落 'ALL'。 */
-  toggleAspect: (a: StmtAspect) => void;
-  /** 动词 chip 开关：点选增删单个动词；清空或选满六桶时回落 'ALL'。 */
-  toggleVerb: (v: Verb) => void;
-  toggleIncludeData: () => void;
   setDataPairs: (pairs: DataTablePair[]) => void;
   setDataPairB: (index: number, b: string) => void;
   removeDataPair: (index: number) => void;
@@ -245,7 +271,6 @@ interface DesktopState {
   setDataThreshold: (v: unknown) => void;
   setDataInsertBatch: (v: unknown) => void;
   refreshDataTables: () => Promise<void>;
-  selectDiff: (id: string | null) => void;
   setToast: (msg: string | null) => void;
   toggleStar: (id: string) => void;
   refreshNodes: () => Promise<void>;
@@ -253,10 +278,10 @@ interface DesktopState {
   runCompare: () => Promise<void>;
   cancelCompare: () => Promise<void>;
   /**
-   * 运行 Preflight：调 IPC 拿报告，写回 lastPreflightResult。
+   * 按任务卡运行 Preflight：只把该卡的表级 DDL 项传给主进程，结果写入 preflightResults[cardKey]。
    * 失败时写 toast，不 throw。v1 只处理表级 DDL 项（objectType === 'table'）。
    */
-  runPreflight: () => Promise<void>;
+  runPreflight: (cardKey: string, cardItems: DiffItem[]) => Promise<void>;
   /** 新增 / 编辑节点（secret 为空表示不改动密钥；新建时可留空）。无主进程时抛错。 */
   saveNode: (input: NodeCreateInput, editingId?: string | null) => Promise<NodeMeta>;
   removeNode: (id: string) => Promise<void>;
@@ -277,9 +302,9 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
   nodeKeyword: '',
   slotA: null,
   slotB: null,
-  scopes: ['table', 'view', 'procedure', 'function'],
+  scenarios: initialScenarios,
+  selectedScenarioIds: initialSelectedScenarioIds,
   tableFilter: '',
-  includeData: false,
   dataPairs: [],
   dataLists: { a: [], b: [] },
   dataListsLoading: false,
@@ -288,16 +313,11 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
   dataBatchRows: DEFAULT_BATCH_ROWS,
   dataThreshold: DEFAULT_ROW_THRESHOLD,
   dataInsertBatch: DEFAULT_INSERT_BATCH,
-  diffFilter: 'ALL',
-  objectTypeFilter: 'ALL',
-  aspectFilter: 'ALL',
-  verbFilter: 'ALL',
   items: [],
-  selectedId: null,
   stats: null,
   lastCompareRequest: null,
-  lastPreflightResult: null,
-  preflightRunning: false,
+  preflightResults: {},
+  preflightRunningKey: null,
   comparing: false,
   progress: '',
   progressPct: 0,
@@ -338,42 +358,78 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     writeLastCombo(null, null);
     set({ slotA: null, slotB: null });
   },
-  toggleScope: (scope) =>
-    set((s) => ({
-      scopes: s.scopes.includes(scope) ? s.scopes.filter((x) => x !== scope) : [...s.scopes, scope],
-    })),
+  toggleScenarioSelected: (id) =>
+    set((s) => {
+      const next = s.selectedScenarioIds.includes(id)
+        ? s.selectedScenarioIds.filter((x) => x !== id)
+        : [...s.selectedScenarioIds, id];
+      writeStoredSelectedIds(next);
+      return { selectedScenarioIds: next };
+    }),
+  setSelectedScenarioIds: (ids) => {
+    writeStoredSelectedIds(ids);
+    set({ selectedScenarioIds: [...new Set(ids)] });
+  },
+  saveScenario: (scenario) =>
+    set((s) => {
+      const exists = s.scenarios.some((x) => x.id === scenario.id);
+      const scenarios = exists
+        ? s.scenarios.map((x) => (x.id === scenario.id ? scenario : x))
+        : [...s.scenarios, scenario];
+      const selectedScenarioIds = exists
+        ? s.selectedScenarioIds
+        : [...s.selectedScenarioIds, scenario.id];
+      writeStoredScenarios(scenarios);
+      if (!exists) writeStoredSelectedIds(selectedScenarioIds);
+      return {
+        scenarios,
+        ...(exists ? {} : { selectedScenarioIds }),
+        preflightResults: {},
+        preflightRunningKey: null,
+      };
+    }),
+  duplicateScenarioById: (id) =>
+    set((s) => {
+      const src = s.scenarios.find((x) => x.id === id);
+      if (!src) return {};
+      const copy = duplicateScenarioOf(src);
+      const scenarios = [...s.scenarios, copy];
+      const selectedScenarioIds = [...s.selectedScenarioIds, copy.id];
+      writeStoredScenarios(scenarios);
+      writeStoredSelectedIds(selectedScenarioIds);
+      return {
+        scenarios,
+        selectedScenarioIds,
+        preflightResults: {},
+        preflightRunningKey: null,
+      };
+    }),
+  removeScenario: (id) =>
+    set((s) => {
+      const scenarios = s.scenarios.filter((x) => x.id !== id);
+      const selectedScenarioIds = s.selectedScenarioIds.filter((x) => x !== id);
+      writeStoredScenarios(scenarios);
+      writeStoredSelectedIds(selectedScenarioIds);
+      return {
+        scenarios,
+        selectedScenarioIds,
+        preflightResults: {},
+        preflightRunningKey: null,
+      };
+    }),
+  resetScenarios: () => {
+    const scenarios = defaultScenarios();
+    const selectedScenarioIds = scenarios.map((s) => s.id);
+    writeStoredScenarios(scenarios);
+    writeStoredSelectedIds(selectedScenarioIds);
+    set({
+      scenarios,
+      selectedScenarioIds,
+      preflightResults: {},
+      preflightRunningKey: null,
+    });
+  },
   setTableFilter: (v) => set({ tableFilter: v }),
-  setDiffFilter: (f) => set({ diffFilter: f, selectedId: null }),
-  setObjectTypeFilter: (f) => set({ objectTypeFilter: f, selectedId: null }),
-  setAspectFilter: (f) => set({ aspectFilter: f, selectedId: null }),
-  setVerbFilter: (f) => set({ verbFilter: f, selectedId: null }),
-  toggleObjectType: (o) =>
-    set((s) => {
-      const cur = s.objectTypeFilter === 'ALL' ? [] : s.objectTypeFilter;
-      const next = cur.includes(o) ? cur.filter((x) => x !== o) : [...cur, o];
-      // 清空（不限）或选满五类（= 不限）都回落 'ALL'，保证开关可逆可见。
-      const objectTypeFilter: ObjectTypeFilter =
-        next.length === 0 || next.length >= OBJECT_CHIPS.length ? 'ALL' : next;
-      return { objectTypeFilter, selectedId: null };
-    }),
-  toggleAspect: (a) =>
-    set((s) => {
-      const cur = s.aspectFilter === 'ALL' ? [] : s.aspectFilter;
-      const next = cur.includes(a) ? cur.filter((x) => x !== a) : [...cur, a];
-      // 清空（不限）或选满全集（= 不限）都回落 'ALL'，保证开关可逆可见。
-      const aspectFilter: AspectFilter =
-        next.length === 0 || next.length >= ASPECT_ALL.length ? 'ALL' : next;
-      return { aspectFilter, selectedId: null };
-    }),
-  toggleVerb: (v) =>
-    set((s) => {
-      const cur = s.verbFilter === 'ALL' ? [] : s.verbFilter;
-      const next = cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v];
-      // 清空（不限）或选满六桶（= 不限）都回落 'ALL'，保证开关可逆可见。
-      const verbFilter: VerbFilter = next.length === 0 || next.length >= VERB_CHIPS.length ? 'ALL' : next;
-      return { verbFilter, selectedId: null };
-    }),
-  toggleIncludeData: () => set((s) => ({ includeData: !s.includeData })),
   setDataPairs: (pairs) => set({ dataPairs: pairs }),
   setDataPairB: (index, b) =>
     set((s) => ({ dataPairs: s.dataPairs.map((p, i) => (i === index ? { ...p, b } : p)) })),
@@ -440,7 +496,6 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       set({ dataListsLoading: false });
     }
   },
-  selectDiff: (id) => set({ selectedId: id }),
   setToast: (msg) => set({ toast: msg }),
   toggleStar: (id) => {
     const cur = get().nodes.find((n) => n.id === id);
@@ -574,12 +629,13 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       set({ toast: '请先在 A / B 槽各放入一个节点（拖拽或下拉选择）' });
       return;
     }
-    if (s.scopes.length === 0 && !s.includeData) {
-      set({ toast: '请至少勾选一个对比范围（表 / 视图 / 过程 / 函数 / 数据）' });
+    const { slotA, slotB, tableFilter, dataPairs, confirmDataThreshold } = s;
+    const { scopes, includeData } = requiredScopesForScenarios(s.scenarios, s.selectedScenarioIds);
+    if (s.selectedScenarioIds.length === 0 || (scopes.length === 0 && !includeData)) {
+      set({ toast: '请至少选择一个场景（且场景含规则）再对比' });
       return;
     }
     const api = getIpc();
-    const { slotA, slotB, scopes, tableFilter, includeData, dataPairs, confirmDataThreshold } = s;
     const { dataBatchRows, dataThreshold, dataInsertBatch } = s;
     const nodes = s.nodes;
     const aliasOf = (id: string | null): string =>
@@ -636,16 +692,13 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
           stats: result.stats,
           lastCompareRequest: request,
           dataStatus: result.dataTables ?? [],
-          selectedId: null,
-          diffFilter: 'ALL',
-          verbFilter: 'ALL',
           confirmDataThreshold: false,
           resultSource: result.source ?? 'real',
           coverage: result.coverage ?? null,
           visibility: result.visibility ?? null,
           resultError: null,
-          lastPreflightResult: null,
-          preflightRunning: false,
+          preflightResults: {},
+          preflightRunningKey: null,
           lastComboText: `${aliasOf(slotA)} → ${aliasOf(slotB)} · ${ranScopes} · ${new Date().toLocaleTimeString()} · ${result.stats.ALL} 条差异${dataNote}`,
           toast: needConfirm
             ? '对比完成：部分大表超阈待确认，请二次确认后重跑'
@@ -683,16 +736,13 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
           stats: demo.stats,
           lastCompareRequest: null,
           dataStatus: [],
-          selectedId: null,
-          diffFilter: 'ALL',
-          verbFilter: 'ALL',
           confirmDataThreshold: false,
           resultSource: demo.source ?? 'demo',
           coverage: null,
           visibility: null,
           resultError: null,
-          lastPreflightResult: null,
-          preflightRunning: false,
+          preflightResults: {},
+          preflightRunningKey: null,
           lastComboText: `${aliasOf(slotA)} → ${aliasOf(slotB)} · 本地示例数据`,
           toast: `已用本地示例数据演示（${demo.stats.ALL} 条，数据对比需 Electron 后端）`,
         });
@@ -703,16 +753,13 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
         stats: null,
         lastCompareRequest: null,
         dataStatus: [],
-        selectedId: null,
-        diffFilter: 'ALL',
-        verbFilter: 'ALL',
         confirmDataThreshold: false,
         resultSource: null,
         coverage: null,
         visibility: null,
         resultError: clean,
-        lastPreflightResult: null,
-        preflightRunning: false,
+        preflightResults: {},
+        preflightRunningKey: null,
         lastComboText: `${aliasOf(slotA)} → ${aliasOf(slotB)} · 对比失败`,
         toast: `后端对比失败：${clean}`,
       });
@@ -738,9 +785,13 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     }
   },
 
-  runPreflight: async () => {
+  runPreflight: async (cardKey, cardItems) => {
     const s = get();
-    if (s.preflightRunning || s.comparing) return;
+    if (s.preflightRunningKey != null || s.comparing) return;
+    if (s.resultSource !== 'real') {
+      set({ toast: '仅真实比较可运行 Preflight' });
+      return;
+    }
     const api = getIpc();
     if (!api) {
       set({ toast: '无后端：Preflight 不可用' });
@@ -752,9 +803,9 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       return;
     }
     // v1 只处理表级 DDL；数据 / 视图 / 例程跳过（preflight-collect 侧也做了兜底）。
-    const items = s.items.filter((i) => i.objectType === 'table');
-    if (items.length === 0) {
-      set({ toast: '无可检查的表级 DDL 项' });
+    const tableItems = cardItems.filter((i) => i.objectType === 'table');
+    if (tableItems.length === 0) {
+      set({ toast: '该任务卡无可检查的表级 DDL 项' });
       return;
     }
     // bId -> { alias, database } 从 nodes 现查（CompareRequest 只存 id）。
@@ -763,23 +814,23 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       set({ toast: '目标节点（B）已不存在，请重新选择' });
       return;
     }
-    set({ preflightRunning: true });
+    set({ preflightRunningKey: cardKey });
     try {
       const result = await api.preflight.run({
         bId: req.bId,
-        items,
+        items: tableItems,
         bAlias: bNode.alias,
         bDatabase: bNode.database,
       });
       const report = JSON.parse(result.jsonContent) as PreflightReport;
-      set({
-        lastPreflightResult: report,
-        preflightRunning: false,
+      set((prev) => ({
+        preflightResults: { ...prev.preflightResults, [cardKey]: report },
+        preflightRunningKey: null,
         toast: `Preflight 完成：${getSummary(report).decision}`,
-      });
+      }));
     } catch (err) {
       set({
-        preflightRunning: false,
+        preflightRunningKey: null,
         toast: `Preflight 失败：${sanitizeIpcError(err)}`,
       });
     }

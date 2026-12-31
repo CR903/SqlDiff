@@ -1,6 +1,6 @@
 # SqlDiff Renderer Guidelines
 
-This directory covers the React renderer in `apps/desktop/src-renderer`. The UI is a desktop-only, three-pane Electron application; there is no router, page directory, or server-state library. No component library is currently imported: `monaco-editor` is present in the package but the renderer intentionally uses a highlighted `<pre>` instead.
+This directory covers the React renderer in `apps/desktop/src-renderer`. The UI is a desktop-only, two-column Electron application (left `NodeLibrary` + main pane `CompareSlots` / `ScenarioTaskBoard`); there is no router, page directory, or server-state library. No component library is currently imported: `monaco-editor` is present in the package but the renderer intentionally uses a highlighted `<pre>` instead.
 
 ## Guidelines
 
@@ -17,8 +17,9 @@ This directory covers the React renderer in `apps/desktop/src-renderer`. The UI 
 
 - Keep renderer code browser-safe. It may use the typed `window.sqldiff` bridge, but must not import `node:*`, `electron`, `mysql2`, or `ssh2`; compare `src-renderer/sql.ts` with the Node-only modules in `src-main`.
 - Decide whether a value is cross-component domain state, component-local UI state, or derived data. Follow the split in `src-renderer/store.ts` and `App.tsx` rather than putting everything in Zustand.
-- Use one final filtered item list for the diff table, visible count, and unselected bulk copy/export. `App` passes the same `tabItems` to `DiffTable` and `SqlPreview`; selecting a row intentionally narrows `SqlPreview` to that item. Tab/chip counts intentionally use their documented upstream filter stages so toggles remain reversible.
-- Aspect filtering is scoped to the change tab (`DROP`/`CHANGE` sub-tabs). Keep the counting base, tab-switch pruning, and selected-but-disabled rules in [State Management](./state-management.md#aspect-sub-tabs-are-scoped-to-the-change-tab).
+- Scenario rules are the only structure-filtering model: `src-core/scenario.ts` derives logical object/action per `DiffItem`, and `buildScenarioTaskCards` derives the task board groups from `effectiveItems`, `scenarios`, and `selectedScenarioIds`. Do not reintroduce the old `DiffTable` tab/object/aspect/verb filter chain.
+- Compare scope is scenario-driven (`requiredScopesForScenarios`): table/column/index rules require the `table` scope, view/procedure/function map to themselves, data rules set `includeData`. Scenario config persists only in renderer localStorage (`sqldiff.scenarios.v1`, `sqldiff.selectedScenarios.v1`); never store secrets.
+- Each task card owns copy/export for its full rule items (preview capped at 30 statements), opens a per-card review preview (manifest JSON + Markdown export), and runs per-card Preflight (only cards with table-level DDL; results keyed by card and cleared on new compare/scenario edits). See [State Management](./state-management.md).
 - For an IPC change, update `src-main/preload.ts`, `src-core/types.ts` when the domain contract changes, the main handler, and renderer callers together.
 - For `CompareResult` producers and consumers, follow the [Result Source and Coverage Contract](./type-safety.md#result-source-and-coverage-contract): every producer sets `source`, and both coverage gaps and a silently narrowed comparison scope must stay visible instead of being read as "no difference" or "fully checked".
 - For DBeaver export, follow [DBeaver Export Contract](../backend/dbeaver-export.md): the selection modal owns local selection, the store owns IPC, and the download must stay topology-only.
@@ -39,7 +40,8 @@ npm run build
 
 Then review that:
 
-- visible rows and the current visible count come from the final `tabItems`; unselected bulk copy/export and risk text use that list, while a selected row intentionally narrows `SqlPreview` copy/export/risk to one item; tab/chip counts keep their explicit upstream bases;
+- task cards and bulk copy/export use the same effective rule items (`effectiveItems` + `buildScenarioTaskCards`), preview is capped at 30 statements, and copy/export remain full-card; review manifests are built from the card's effective items with `recountStats`;
+- scenario config only contains names/rules and persists under the two scenario localStorage keys; the left pane has no horizontal overflow for long hosts;
 - effects remove listeners, timers, and progress subscriptions;
 - real secrets are transient form state only and never enter local storage or exported plaintext;
 - grant text never reaches the renderer: only object names and `full`/`partial` verdicts cross `SHOW GRANTS FOR CURRENT_USER()`;

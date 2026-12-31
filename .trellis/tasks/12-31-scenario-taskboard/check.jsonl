@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "check 阶段核对 renderer 质量门禁、UI 正确性与导出/审查回归"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "check 阶段核对组件边界、Props 数据流、错误/空态与无障碍未回归"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "check 阶段核对场景状态持久化、新对比清状态、按卡 Preflight 状态与过滤一致性"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "check 阶段核对类型安全、real/demo 结果来源与 coverage/visibility 契约"}
+{"file": ".trellis/spec/backend/manifest-export.md", "reason": "check 阶段核对按卡审查报告：schema 不变、real-only、脱敏、文件命名与内容无秘密"}
+{"file": ".trellis/spec/backend/preflight.md", "reason": "check 阶段核对按卡 Preflight 表级门禁、报告导出与历史行为"}
+{"file": ".trellis/spec/backend/e2e-harness.md", "reason": "check 阶段核对 E2E 更新与 UI 可达性验证"}

@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { VERB_CHIPS, useDesktopStore, type AspectFilter, type DiffFilter, type LeftTab, type ObjectTypeFilter, type SlotId, type VerbFilter } from './store';
-import type { CompareResult, CoverageReason, DataTableStatus, DiffItem, ExcludedObject, HistoryEntry, NodeMeta, ObjectType, ObjectTypeWithData, SecretBundle, StmtAspect, Verb } from '../src-core/types';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDesktopStore, type LeftTab, type SlotId } from './store';
+import type { CompareRequest, CompareResult, CoverageReason, DataTableStatus, DiffItem, ExcludedObject, HistoryEntry, NodeMeta, ObjectType, ResultSource, ReviewManifest, SecretBundle } from '../src-core/types';
 import { sanitizeIpcError } from '../src-core/ipc-error';
-import { verbOf } from '../src-core/classify';
 import { visibleNodes } from './node-filter';
 import { buildManifest, manifestFileNames, manifestToMarkdown, serializeManifest } from '../src-core/manifest';
 import { applySuggestedEdit, deriveSuggestedEdits, diffItemIdOfSuggestion, preflightFileNames, preflightToDetailMarkdown, preflightToExecutiveMarkdown, serializePreflight, getSummary, type SuggestedEdit } from '../src-core/preflight';
@@ -24,18 +23,28 @@ import {
   validateDraft,
   type LegacyDraft,
 } from './legacy-import';
-import { aspectScopeFor, countAspects, pruneAspectFilter } from '../src-core/compare-filter';
+import { recountStats } from '../src-core/compare-filter';
+import {
+  SCENARIO_ACTIONS,
+  SCENARIO_OBJECTS,
+  buildScenarioTaskCards,
+  createRuleId,
+  createScenarioId,
+  defaultScenarios,
+  itemsForRule,
+  requiredScopesForScenarios,
+  ruleLabel,
+  scenarioSummary,
+  type Scenario,
+  type ScenarioAction,
+  type ScenarioObject,
+  type ScenarioRule,
+  type ScenarioTaskCard,
+  type ScenarioGroup,
+} from '../src-core/scenario';
 
-// M5 正式 UI 三栏联调：左 NodeLibrary / 中 CompareSlots + DiffTable / 右 SqlPreview。
-// 交互参考 apps/desktop-mock/index.html；数据经 store 接 IPC（window.sqldiff），
-// 无后端时 store.runCompare 用本地示例快照降级，保证离线可交互。
-
-const SCOPES: Array<{ value: ObjectType; label: string }> = [
-  { value: 'table', label: '表' },
-  { value: 'view', label: '视图' },
-  { value: 'procedure', label: '过程' },
-  { value: 'function', label: '函数' },
-];
+// 两栏布局：左 NodeLibrary / 主区 CompareSlots + 场景任务板（右 SqlPreview 与旧 DiffTable 已移除）。
+// 数据经 store 接 IPC（window.sqldiff），无后端时 store.runCompare 用本地示例快照降级。
 
 const LEFT_TABS: Array<{ value: LeftTab; label: string }> = [
   { value: 'all', label: '全部' },
@@ -44,35 +53,11 @@ const LEFT_TABS: Array<{ value: LeftTab; label: string }> = [
   { value: 'fav', label: '常用' },
 ];
 
-const DIFF_TABS: Array<{ value: DiffFilter; label: string }> = [
-  { value: 'ALL', label: '全部' },
-  { value: 'CREATE', label: 'CREATE' },
-  { value: 'DROP', label: 'DROP' },
-  { value: 'CHANGE', label: 'CHANGE' },
-];
-
-/** R4 对象 chips（多选含数据行；组内 OR、组间 AND；复制/导出与单表行同源）。 */
-const OBJ_CHIPS: Array<{ value: ObjectTypeWithData; label: string }> = [
-  { value: 'table', label: '表' },
-  { value: 'view', label: '视图' },
-  { value: 'procedure', label: '过程' },
-  { value: 'function', label: '函数' },
-  { value: 'data', label: '数据' },
-];
-
-import { hasMoreRows, nextWindowLimit, ROW_WINDOW, windowRows } from './row-window';
-
-/** 关键字重计算的 debounce 间隔（ms）。输入框本身不延迟，只延迟过滤链。 */
-const KEYWORD_DEBOUNCE_MS = 200;
-
 /**
- * SQL 预览面板渲染的最多条数。实测：ALL Tab 未选行时 current=3135 条，
- * highlightSql 全量 tokenize 后注入 <pre> 产生 35,578 个 DOM 节点
- * （18,772 tok-kw + 11,446 tok- + 3,140 tok-cmt + 2,220 tok-num），
- * 是 DROP→全部 3.0s、关键字输入 1.6s 的真正瓶颈（远超差异表本身）。
- * 限量 30 条兼顾「预览够看」与「DOM 控制在约 1k 节点」；复制/导出仍基于全量。
+ * 单张任务卡的 SQL 预览渲染上限（沿用旧预览性能约束）：
+ * 大结果集全量 highlightSql 会产生数万 DOM 节点；预览限量，复制/导出/审查仍基于全量。
  */
-const SQL_PREVIEW_CAP = 30;
+const TASK_SQL_PREVIEW_CAP = 30;
 
 function riskClass(risk: string): string {
   if (risk === 'high') return 'risk-high';
@@ -439,8 +424,8 @@ function CompareSlots({
   nodes,
   slotA,
   slotB,
-  scopes,
-  includeData,
+  scenarios,
+  selectedScenarioIds,
   tableFilter,
   comparing,
   progress,
@@ -450,8 +435,8 @@ function CompareSlots({
   onSelect,
   onSwap,
   onClear,
-  onToggleScope,
-  onToggleIncludeData,
+  onToggleScenario,
+  onManageScenarios,
   onTableFilter,
   onRun,
   onCancel,
@@ -459,8 +444,8 @@ function CompareSlots({
   nodes: NodeMeta[];
   slotA: string | null;
   slotB: string | null;
-  scopes: ObjectType[];
-  includeData: boolean;
+  scenarios: Scenario[];
+  selectedScenarioIds: string[];
   tableFilter: string;
   comparing: boolean;
   progress: string;
@@ -470,13 +455,15 @@ function CompareSlots({
   onSelect: (which: SlotId, id: string | null) => void;
   onSwap: () => void;
   onClear: () => void;
-  onToggleScope: (s: ObjectType) => void;
-  onToggleIncludeData: () => void;
+  onToggleScenario: (id: string) => void;
+  onManageScenarios: () => void;
   onTableFilter: (v: string) => void;
   onRun: () => void;
   onCancel: () => void;
 }) {
-  const canRun = !comparing && !!slotA && !!slotB && (scopes.length > 0 || includeData);
+  const selectedScenarios = scenarios.filter((s) => selectedScenarioIds.includes(s.id));
+  const hasRunnableRules = selectedScenarios.some((s) => s.rules.length > 0);
+  const canRun = !comparing && !!slotA && !!slotB && hasRunnableRules;
   return (
     <div className="card">
       <div className="slots">
@@ -491,20 +478,42 @@ function CompareSlots({
         </div>
         <Slot which="B" nodeId={slotB} nodes={nodes} onDropNode={onDropNode} onSelect={onSelect} />
       </div>
+      <div className="scenario-pick-row">
+        <div className="scenario-pick-head">
+          <span className="scenario-pick-title">对比场景</span>
+          <span className="hint">
+            已选 {selectedScenarioIds.length} / {scenarios.length} · 场景自动决定对比范围
+          </span>
+          <button className="link-btn" onClick={onManageScenarios} title="新增 / 编辑 / 复制 / 删除场景规则">
+            管理场景
+          </button>
+        </div>
+        <div className="scenario-chips" role="group" aria-label="对比场景选择">
+          {scenarios.map((s) => {
+            const active = selectedScenarioIds.includes(s.id);
+            const summary = scenarioSummary(s);
+            return (
+              <label
+                key={s.id}
+                className={active ? 'scenario-chip active' : 'scenario-chip'}
+                title={summary ? `规则：${summary}` : '该场景暂无规则，不参与对比'}
+              >
+                <input
+                  type="checkbox"
+                  checked={active}
+                  onChange={() => onToggleScenario(s.id)}
+                />
+                <span>{s.name}</span>
+                <span className="scenario-chip-count">{s.rules.length} 规则</span>
+              </label>
+            );
+          })}
+          {scenarios.length === 0 && (
+            <span className="hint">暂无场景，请点「管理场景」新增或恢复默认场景</span>
+          )}
+        </div>
+      </div>
       <div className="scope-row">
-        {SCOPES.map((s) => (
-          <label key={s.value}>
-            <input
-              type="checkbox"
-              checked={scopes.includes(s.value)}
-              onChange={() => onToggleScope(s.value)}
-            />{' '}
-            {s.label}
-          </label>
-        ))}
-        <label title="数据行对比：主键范围分页拉取，只读生成 INSERT/DELETE/UPDATE">
-          <input type="checkbox" checked={includeData} onChange={onToggleIncludeData} /> 数据
-        </label>
         <input
           className="table-filter"
           placeholder="表搜索过滤…"
@@ -528,282 +537,647 @@ function CompareSlots({
         </div>
       )}
       <div className="compare-meta">
-        {lastComboText ? `已记忆上次组合：${lastComboText}` : '拖入 A / B 后点击对比（⌘/Ctrl + Enter）'}
+        {lastComboText
+          ? `已记忆上次组合：${lastComboText}`
+          : selectedScenarios.length === 0
+            ? '请先勾选至少一个场景，再点击对比（⌘/Ctrl + Enter）'
+            : '拖入 A / B 后点击对比（⌘/Ctrl + Enter）'}
       </div>
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// 中下：差异表
+// 场景配置：场景 = 名称 + 多条规则（对象 × 动作）
 // ---------------------------------------------------------------------------
 
-function DiffTable({
-  counts,
-  total,
-  visibleCount,
-  rows,
-  diffFilter,
-  objectTypeFilter,
-  aspectFilter,
-  aspectScope,
-  aspectCounts,
-  objCounts,
-  verbFilter,
-  verbCounts,
-  onDiffFilter,
-  onObjFilter,
-  onToggleObj,
-  onToggleAspect,
-  onAspectFilter,
-  onVerbFilter,
-  onToggleVerb,
-  onSelect,
-  selectedId,
-  onExportManifest,
-  canExportManifest,
-  onRunPreflight,
-  canRunPreflight,
-  preflightRunning,
-  lastPreflightResult,
-  onExportPreflight,
-}: {
-  counts: Record<DiffFilter, number>;
-  total: number;
-  visibleCount: number;
-  rows: DiffItem[];
-  diffFilter: DiffFilter;
-  /** R4 对象多选（含数据；'ALL' = 不限，组内 OR）。 */
-  objectTypeFilter: ObjectTypeFilter;
-  /** R4 切面多选；'ALL' = 不限，组内 OR。 */
-  aspectFilter: AspectFilter;
-  /** 当前 Tab 的切面子标签集（null = 该 Tab 不分子标签，即 ALL / CREATE）。 */
-  aspectScope: { value: StmtAspect; label: string }[] | null;
-  /** 当前 Tab 内各切面的语句数（子标签标签用，不过滤自身）。 */
-  aspectCounts: Record<StmtAspect, number>;
-  /** 对象 chip 计数基座（对象自身不过滤，保证开关可逆可见）。 */
-  objCounts: Record<ObjectTypeWithData, number>;
-  /** R7 动词桶选择（'ALL' = 不限；多选 OR，组间与对象/切面/Tab 正交 AND）。 */
-  verbFilter: VerbFilter;
-  /** 动词计数基座（Tab/动词自身不过滤，保证开关可逆可见）。 */
-  verbCounts: Record<Verb, number>;
-  onDiffFilter: (f: DiffFilter) => void;
-  onObjFilter: (f: ObjectTypeFilter) => void;
-  onToggleObj: (o: ObjectTypeWithData) => void;
-  onToggleAspect: (a: StmtAspect) => void;
-  /** 切面「全部」按钮：清空切面选择（aspectFilter = 'ALL'），与对象/动词行「全部」一致。 */
-  onAspectFilter: (f: AspectFilter) => void;
-  /** 动词「全部」按钮：清空动词桶选择（verbFilter = 'ALL'），与对象行「全部」一致。 */
-  onVerbFilter: (f: VerbFilter) => void;
-  onToggleVerb: (v: Verb) => void;
-  onSelect: (id: string | null) => void;
-  selectedId: string | null;
-  /** 审查报告导出入口（仅真实比较可用）。 */
-  onExportManifest?: () => void;
-  canExportManifest?: boolean;
-  /** Preflight 运行入口（仅真实比较可用）。 */
-  onRunPreflight?: () => void;
-  canRunPreflight?: boolean;
-  preflightRunning?: boolean;
-  lastPreflightResult?: PreflightReport | null;
-  onExportPreflight?: () => void;
-}) {
-  const isObjOn = (o: ObjectTypeWithData): boolean =>
-    objectTypeFilter !== 'ALL' && objectTypeFilter.includes(o);
-  const isAspectOn = (a: StmtAspect): boolean =>
-    aspectFilter !== 'ALL' && aspectFilter.includes(a);
-  const isVerbOn = (v: Verb): boolean => verbFilter !== 'ALL' && verbFilter.includes(v);
+function cloneScenario(s: Scenario): Scenario {
+  return { id: s.id, name: s.name, rules: s.rules.map((r) => ({ ...r })) };
+}
 
-  // 渲染窗口：全量渲染 3000+ 行会产生 5 万+ DOM 节点（实测 3135 行 → 57,673 元素），
-  // 单次筛选实测阻塞主线程约 3s。这里只渲染前 N 行，滚到底自动加页。
-  // 窗口计算已抽为 row-window.ts 纯函数并单测，避免逻辑埋在组件里无从验证。
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [limit, setLimit] = useState(ROW_WINDOW);
-  const shownRows = useMemo(() => windowRows(rows, limit), [rows, limit]);
-  const handleScroll = useCallback((): void => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const next = nextWindowLimit({ scrollTop: el.scrollTop, clientHeight: el.clientHeight, scrollHeight: el.scrollHeight }, limit, rows.length);
-    if (next !== limit) setLimit(next);
-  }, [limit, rows.length]);
-  // 过滤结果变化 -> 回到第一页并复位滚动位置（否则用户停在原滚动偏移，看到的是不相干的中段内容）。
-  // 只依赖 rows 的引用：任一筛选维度变化都会产生新数组，但滚动加页只改 limit，不会触发。
+function nextUnusedRule(rules: ScenarioRule[]): { object: ScenarioObject; action: ScenarioAction } | null {
+  const used = new Set(rules.map((r) => `${r.object}:${r.action}`));
+  for (const o of SCENARIO_OBJECTS) {
+    for (const a of SCENARIO_ACTIONS) {
+      if (!used.has(`${o.value}:${a.value}`)) {
+        return { object: o.value, action: a.value };
+      }
+    }
+  }
+  return null;
+}
+
+function ScenarioModal({
+  scenarios,
+  onClose,
+  onSaveScenario,
+  onDuplicateScenario,
+  onRemoveScenario,
+  onResetScenarios,
+  onToast,
+}: {
+  scenarios: Scenario[];
+  onClose: () => void;
+  onSaveScenario: (scenario: Scenario) => void;
+  onDuplicateScenario: (id: string) => void;
+  onRemoveScenario: (id: string) => void;
+  onResetScenarios: () => void;
+  onToast: (msg: string) => void;
+}) {
+  const [draft, setDraft] = useState<Scenario | null>(() =>
+    scenarios[0] ? cloneScenario(scenarios[0]) : null,
+  );
+  const [error, setError] = useState<string | null>(null);
+
+  // 场景列表被外部动作（恢复默认 / 删除当前场景）替换时，把草稿同步到仍存在的场景。
   useEffect(() => {
-    setLimit(ROW_WINDOW);
-    const el = scrollRef.current;
-    if (el) el.scrollTop = 0;
-  }, [rows]);
+    if (draft && scenarios.some((s) => s.id === draft.id)) return;
+    setDraft(scenarios[0] ? cloneScenario(scenarios[0]) : null);
+    setError(null);
+    // 只在场景列表变化时校正，不覆盖用户正在编辑的草稿。
+  }, [scenarios]);
+
+  const selectScenario = (s: Scenario): void => {
+    setDraft(cloneScenario(s));
+    setError(null);
+  };
+
+  const handleAdd = (): void => {
+    const s: Scenario = {
+      id: createScenarioId(),
+      name: `新场景 ${scenarios.length + 1}`,
+      rules: [{ id: createRuleId(), object: 'table', action: 'add' }],
+    };
+    onSaveScenario(s);
+    setDraft(cloneScenario(s));
+    setError(null);
+    onToast(`已新增场景：${s.name}`);
+  };
+
+  const handleDuplicate = (): void => {
+    if (!draft) return;
+    onDuplicateScenario(draft.id);
+    setError(null);
+    onToast(`已复制场景：${draft.name}`);
+  };
+
+  const handleRemove = (): void => {
+    if (!draft) return;
+    if (!window.confirm(`删除场景「${draft.name}」？其下所有规则一并删除。`)) return;
+    const removedName = draft.name;
+    const rest = scenarios.filter((s) => s.id !== draft.id);
+    onRemoveScenario(draft.id);
+    setDraft(rest[0] ? cloneScenario(rest[0]) : null);
+    setError(null);
+    onToast(`已删除场景：${removedName}`);
+  };
+
+  const handleReset = (): void => {
+    if (!window.confirm('恢复默认场景配置？当前自定义场景将被覆盖。')) return;
+    onResetScenarios();
+    // 恢复默认后草稿必须回到默认场景：内置场景 id 未变，只靠 scenarios 变化
+    // 无法区分「列表替换」与「用户编辑」，草稿会保留重置前的旧值，再保存就覆盖默认。
+    const first = defaultScenarios()[0];
+    setDraft(first ? cloneScenario(first) : null);
+    setError(null);
+    onToast('已恢复默认场景配置');
+  };
+
+  const updateRule = (ruleId: string, patch: Partial<ScenarioRule>): void => {
+    setDraft((d) =>
+      d ? { ...d, rules: d.rules.map((r) => (r.id === ruleId ? { ...r, ...patch } : r)) } : d,
+    );
+    setError(null);
+  };
+
+  const removeRule = (ruleId: string): void => {
+    setDraft((d) => (d ? { ...d, rules: d.rules.filter((r) => r.id !== ruleId) } : d));
+    setError(null);
+  };
+
+  const addRule = (): void => {
+    if (!draft) return;
+    const next = nextUnusedRule(draft.rules);
+    if (!next) {
+      onToast('21 种对象 × 动作组合已全部覆盖');
+      return;
+    }
+    setDraft({ ...draft, rules: [...draft.rules, { id: createRuleId(), ...next }] });
+    setError(null);
+  };
+
+  const handleSave = (): void => {
+    if (!draft) return;
+    const name = draft.name.trim();
+    if (!name) {
+      setError('场景名称不能为空');
+      return;
+    }
+    if (draft.rules.length === 0) {
+      setError('场景至少需要一条规则');
+      return;
+    }
+    const seen = new Set<string>();
+    for (const r of draft.rules) {
+      const key = `${r.object}:${r.action}`;
+      if (seen.has(key)) {
+        setError(`规则重复：${ruleLabel(r)}（同场景内每个对象×动作只能出现一次）`);
+        return;
+      }
+      seen.add(key);
+    }
+    onSaveScenario({ id: draft.id, name, rules: draft.rules.map((r) => ({ ...r })) });
+    setDraft({ ...draft, name, rules: draft.rules.map((r) => ({ ...r })) });
+    setError(null);
+    onToast(`已保存场景：${name}`);
+  };
 
   return (
-    <div className="card diff-card">
-      <div className="diff-tabs">
-        {DIFF_TABS.map((t) => (
-          <button
-            key={t.value}
-            className={diffFilter === t.value ? 'tab-btn active' : 'tab-btn'}
-            onClick={() => onDiffFilter(t.value)}
-          >
-            {t.label} ({counts[t.value]})
-          </button>
-        ))}
-        <span className="diff-stat">当前 {visibleCount} 条 / 共 {total} 条</span>
-        {onExportManifest && (
-          <button
-            className="btn btn-sm"
-            disabled={!canExportManifest}
-            onClick={onExportManifest}
-            title={
-              canExportManifest
-                ? '导出当前真实比较的审查报告（JSON + Markdown，无秘密、数据行值已脱敏）'
-                : '仅真实比较可导出审查报告'
-            }
-          >
-            导出审查报告
-          </button>
-        )}
-        {onRunPreflight && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={!canRunPreflight}
-            onClick={onRunPreflight}
-            title={
-              canRunPreflight
-                ? '对已 diff 出的表级 DDL 跑只读 Preflight 检查（版本 / 表规模 / 复制延迟 / 权限盲区 / Online DDL 算法）'
-                : '仅真实比较（非 demo、非比对中）且至少含 1 条表级 DDL 项可运行 Preflight'
-            }
-          >
-            {preflightRunning ? 'Preflight 运行中…' : '运行 Preflight'}
-          </button>
+    <div
+      className="modal-mask"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modal modal-wide" role="dialog" aria-label="场景管理">
+        <div className="modal-title">场景管理</div>
+        <div className="scenario-manage">
+          <div className="scenario-manage-list">
+            <button className="btn btn-sm btn-primary" onClick={handleAdd}>
+              ＋ 新建场景
+            </button>
+            <div className="scenario-manage-items">
+              {scenarios.map((s) => (
+                <button
+                  key={s.id}
+                  className={draft?.id === s.id ? 'scenario-manage-item active' : 'scenario-manage-item'}
+                  onClick={() => selectScenario(s)}
+                >
+                  <span className="scenario-manage-name">{s.name}</span>
+                  <span className="hint">{s.rules.length} 规则</span>
+                </button>
+              ))}
+              {scenarios.length === 0 && <div className="empty">暂无场景，点上方新建或恢复默认</div>}
+            </div>
+            <button className="link-btn" onClick={handleReset}>
+              恢复默认场景
+            </button>
+          </div>
+          <div className="scenario-manage-editor">
+            {draft ? (
+              <>
+                <div className="form-row">
+                  <span>场景名称</span>
+                  <input
+                    className="form-input"
+                    value={draft.name}
+                    onChange={(e) => {
+                      setDraft({ ...draft, name: e.target.value });
+                      setError(null);
+                    }}
+                    placeholder="场景名称"
+                  />
+                </div>
+                <div className="scenario-rules-head">
+                  <span>规则（对象 × 动作）</span>
+                  <button className="mini-btn" onClick={addRule}>
+                    ＋ 添加规则
+                  </button>
+                </div>
+                <div className="scenario-rule-list">
+                  {draft.rules.map((r, i) => (
+                    <div className="scenario-rule-row" key={r.id}>
+                      <span className="hint">#{i + 1}</span>
+                      <select
+                        className="slot-select"
+                        value={r.object}
+                        aria-label={`规则 ${i + 1} 对象`}
+                        onChange={(e) =>
+                          updateRule(r.id, { object: e.target.value as ScenarioObject })
+                        }
+                      >
+                        {SCENARIO_OBJECTS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        className="slot-select"
+                        value={r.action}
+                        aria-label={`规则 ${i + 1} 动作`}
+                        onChange={(e) =>
+                          updateRule(r.id, { action: e.target.value as ScenarioAction })
+                        }
+                      >
+                        {SCENARIO_ACTIONS.map((a) => (
+                          <option key={a.value} value={a.value}>
+                            {a.label}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="badge b-obj">{ruleLabel(r)}</span>
+                      <button
+                        className="mini-btn danger"
+                        title="删除该规则"
+                        onClick={() => removeRule(r.id)}
+                      >
+                        删
+                      </button>
+                    </div>
+                  ))}
+                  {draft.rules.length === 0 && (
+                    <div className="empty">暂无规则 — 点「添加规则」选择对象 × 动作</div>
+                  )}
+                </div>
+                {error && <div className="form-err">{error}</div>}
+              </>
+            ) : (
+              <div className="empty">选择左侧场景进行编辑，或点「新建场景」</div>
+            )}
+          </div>
+        </div>
+        <div className="modal-actions">
+          <span className="form-hint">
+            场景配置仅保存在本机浏览器存储（清空本地数据会恢复默认）；不含任何连接秘密。
+          </span>
+          <span className="modal-actions-right">
+            {draft && (
+              <>
+                <button className="btn btn-ghost" onClick={handleDuplicate}>
+                  复制场景
+                </button>
+                <button className="btn btn-ghost" onClick={handleRemove}>
+                  删除场景
+                </button>
+              </>
+            )}
+            <button className="btn btn-ghost" onClick={onClose}>
+              关闭
+            </button>
+            <button className="btn btn-primary" disabled={!draft} onClick={handleSave}>
+              保存场景
+            </button>
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 任务板：按场景分组，场景内每规则一张任务卡（横向滚动）
+// ---------------------------------------------------------------------------
+
+function TaskCard({
+  card,
+  aName,
+  bName,
+  canReview,
+  preflightReport,
+  preflightRunning,
+  preflightDisabledReason,
+  overrides,
+  onReview,
+  onRunPreflight,
+  onExportPreflight,
+  onApplySuggestion,
+  onRevertSuggestion,
+  onToast,
+}: {
+  card: ScenarioTaskCard;
+  aName: string;
+  bName: string;
+  canReview: boolean;
+  preflightReport?: PreflightReport;
+  preflightRunning: boolean;
+  preflightDisabledReason: string | null;
+  overrides: Record<string, string>;
+  onReview: (card: ScenarioTaskCard) => void;
+  onRunPreflight: (card: ScenarioTaskCard) => void;
+  onExportPreflight: (report: PreflightReport) => void;
+  onApplySuggestion: (edit: SuggestedEdit) => void;
+  onRevertSuggestion: (edit: SuggestedEdit) => void;
+  onToast: (msg: string) => void;
+}) {
+  const items = card.items;
+  const title = ruleLabel(card.rule);
+  const hasDrop = items.some((it) => it.changeType === 'DROP');
+  const capped = items.length > TASK_SQL_PREVIEW_CAP;
+  const previewText = useMemo(() => {
+    if (items.length === 0) return '';
+    return buildExportText(items.slice(0, TASK_SQL_PREVIEW_CAP), {
+      aName,
+      bName,
+      at: new Date().toISOString(),
+    });
+  }, [items, aName, bName]);
+  const highlighted = useMemo(() => highlightSql(previewText), [previewText]);
+  const maxRisk = items.some((it) => it.risk === 'high')
+    ? 'high'
+    : items.some((it) => it.risk === 'medium')
+      ? 'medium'
+      : 'low';
+  const riskLines = items.slice(0, 20).map((it) => `【${it.objectName}】${it.explain ?? '—'}`);
+  const rollbackLines = items.slice(0, 20).map((it) => `【${it.objectName}】${it.rollback ?? '—'}`);
+
+  const confirmDrop = (): boolean => {
+    if (!hasDrop) return true;
+    return window.confirm(`「${title}」含 DROP 高危语句，执行前请备份。确认复制吗？`);
+  };
+
+  const handleCopy = async (): Promise<void> => {
+    if (items.length === 0) {
+      onToast('该任务卡暂无可复制的 SQL');
+      return;
+    }
+    if (!confirmDrop()) return;
+    const fullText = buildExportText(items, { aName, bName, at: new Date().toISOString() });
+    const ok = await copyText(fullText);
+    onToast(ok ? `已复制「${title}」${items.length} 条 SQL 到剪贴板` : '复制失败：无剪贴板权限');
+  };
+
+  const handleExport = async (): Promise<void> => {
+    if (items.length === 0) {
+      onToast('该任务卡暂无可导出的 SQL');
+      return;
+    }
+    try {
+      const fullText = buildExportText(items, { aName, bName, at: new Date().toISOString() });
+      const outcome = await saveTextFile(
+        `sqldiff_${card.rule.object}_${card.rule.action}_${Date.now()}.sql`,
+        fullText,
+        `导出 SqlDiff SQL（${title}）`,
+      );
+      if (outcome.status === 'canceled') return;
+      const prefix = `已导出「${title}」.sql（共 ${items.length} 条）`;
+      onToast(
+        outcome.status === 'saved'
+          ? exportSavedMessage(prefix, outcome.filePath)
+          : `${prefix}（当前为预览模式，文件由浏览器下载）`,
+      );
+    } catch (e) {
+      onToast(`导出失败：${sanitizeIpcError(e)}`);
+    }
+  };
+
+  return (
+    <div className="card task-card" role="article" aria-label={`任务卡 ${title}`}>
+      <div className="task-card-head">
+        <div className="task-card-title">
+          <span className="task-rule-label">{title}</span>
+          <span className="badge b-obj">{items.length} 条</span>
+          {items.length > 0 && (
+            <span className={riskClass(maxRisk)}>{riskLabel(maxRisk)}风险</span>
+          )}
+        </div>
+        {hasDrop && (
+          <div className="drop-alert task-drop-alert">⚠️ 含 DROP 高危语句，执行前请备份</div>
         )}
       </div>
-      {lastPreflightResult && (
-        <div
-          className={`preflight-verdict preflight-verdict-${getSummary(lastPreflightResult).decision.toLowerCase()}`}
-          role="status"
-          aria-live="polite"
+      <div className="sql-mode">
+        {items.length === 0
+          ? '无命中差异'
+          : capped
+            ? `· 前 ${TASK_SQL_PREVIEW_CAP} 条预览（共 ${items.length} 条，复制 / 导出仍含全部）`
+            : `· 共 ${items.length} 条 SQL`}
+      </div>
+      {items.length > 0 ? (
+        <pre
+          className="sql-view task-sql-view"
+          dangerouslySetInnerHTML={{ __html: highlighted }}
+        />
+      ) : (
+        <pre className="sql-view task-sql-view">无命中差异</pre>
+      )}
+      {items.length > 0 && (
+        <div className="risk-box task-risk-box">
+          <div className="risk-title">🛡 风险说明</div>
+          <div className="risk-text">
+            {riskLines.join('\n')}
+            {items.length > 20 ? `\n… 共 ${items.length} 条（其余省略）` : ''}
+          </div>
+          <div className="risk-title">↩ 回滚建议</div>
+          <div className="risk-text">
+            {rollbackLines.join('\n')}
+            {items.length > 20 ? `\n… 共 ${items.length} 条（其余省略）` : ''}
+          </div>
+        </div>
+      )}
+      <div className="task-card-actions">
+        <button
+          className="btn btn-sm btn-primary"
+          disabled={items.length === 0}
+          onClick={() => void handleCopy()}
+          title="复制该任务卡全部 SQL（含头注释；含 DROP 需二次确认）"
         >
-          <strong>{getSummary(lastPreflightResult).decision}</strong>
-          <span>
-            · {lastPreflightResult.verdict.blocking} blocking / {lastPreflightResult.verdict.warnings} warnings / {lastPreflightResult.verdict.unknowns} unknowns
-          </span>
-          {onExportPreflight && (
+          ⧉ 复制
+        </button>
+        <button
+          className="btn btn-sm"
+          disabled={items.length === 0}
+          onClick={() => void handleExport()}
+          title="导出该任务卡全部 SQL 为 .sql"
+        >
+          导出 .sql
+        </button>
+        <button
+          className="btn btn-sm"
+          disabled={!canReview}
+          onClick={() => onReview(card)}
+          title={canReview ? '打开该任务卡的审查报告预览（可导出 JSON + Markdown）' : '仅真实比较可生成审查报告预览'}
+        >
+          审查
+        </button>
+        <button
+          className="btn btn-sm"
+          disabled={preflightDisabledReason != null}
+          onClick={() => onRunPreflight(card)}
+          title={preflightDisabledReason ?? '对该任务卡的表级 DDL 运行只读 Preflight 检查'}
+        >
+          {preflightRunning ? 'Preflight 运行中…' : 'Preflight'}
+        </button>
+      </div>
+      {preflightReport && (
+        <div className="task-card-preflight">
+          <div
+            className={`preflight-verdict preflight-verdict-${getSummary(preflightReport).decision.toLowerCase()}`}
+            role="status"
+            aria-live="polite"
+          >
+            <strong>{getSummary(preflightReport).decision}</strong>
+            <span>
+              · {preflightReport.verdict.blocking} blocking / {preflightReport.verdict.warnings} warnings / {preflightReport.verdict.unknowns} unknowns
+            </span>
             <button
               type="button"
               className="btn btn-sm preflight-export-btn"
-              onClick={onExportPreflight}
-              title="导出 Preflight 报告（JSON + Markdown，无秘密、无行值）"
+              onClick={() => onExportPreflight(preflightReport)}
+              title="导出该任务卡的 Preflight 报告（JSON + 结论 Markdown + 详细 Markdown）"
             >
               导出 Preflight 报告
             </button>
-          )}
-        </div>
-      )}
-      {/* 切面子标签：仅 DROP / CHANGE Tab 出现，按 Tab 作用域限定。
-        紧贴 Tab 行、用左色条表达从属关系。计数基座是 byTab（不含切面自身过滤），
-        因此数字回答「点了会得到几条」。计数为 0 时显示但禁用——隐藏会让用户以为漏了功能。 */}
-      {aspectScope && (
-        <div
-          className="obj-filters obj-filters-subtab"
-          title={`「${diffFilter}」内的语句按改动对象分类。切换上方 Tab 会自动清理该 Tab 不适用的选择。`}
-        >
-          <button
-            className={aspectFilter === 'ALL' ? 'chip active' : 'chip'}
-            title={`「${diffFilter}」内的全部切面（不限）`}
-            onClick={() => onAspectFilter('ALL')}
-          >
-            全部
-          </button>
-          {aspectScope.map((f) => (
-            <button
-              key={f.value}
-              className={isAspectOn(f.value) ? 'chip active' : 'chip'}
-              title={`仅看 ${diffFilter} 中的${f.label}类语句`}
-              // 计数为 0 的子标签禁用，但**已选中的必须保持可点**：
-              // 否则会出现「active + disabled」的困局——结果为空、chip 点不动、
-              // 用户既看不到原因也退不出（切换 Tab 前）。实测 CHANGE 的「主键 (0)」
-              // 正是这种情形：CHANGE 侧确实没有主键变更，但选择仍需可撤销。
-              disabled={aspectCounts[f.value] === 0 && !isAspectOn(f.value)}
-              onClick={() => onToggleAspect(f.value)}
-            >
-              {f.label} ({aspectCounts[f.value]})
-            </button>
-          ))}
-        </div>
-      )}
-      <div className="obj-filters" title="按对象类型过滤（多选含数据行；与动词/切面/Tab/关键字正交 AND；复制=所见）">
-        <button
-          className={objectTypeFilter === 'ALL' ? 'chip active' : 'chip'}
-          onClick={() => onObjFilter('ALL')}
-        >
-          全部
-        </button>
-        {OBJ_CHIPS.map((f) => (
-          <button
-            key={f.value}
-            className={isObjOn(f.value) ? 'chip active' : 'chip'}
-            title={`只看${f.label}（当前 ${objCounts[f.value]} 条）`}
-            onClick={() => onToggleObj(f.value)}
-          >
-            {f.label} ({objCounts[f.value]})
-          </button>
-        ))}
-      </div>
-      <div className="obj-filters" title="按语句首动词过滤（CREATE/DROP/ALTER/INSERT/UPDATE/DELETE 多选；与对象/切面/Tab/关键字正交 AND；复制=所见）。与上方 Tab 的区别：Tab 看整条 SQL 的变更结果（CREATE/DROP/CHANGE），此处只看首关键字 —— 如 CREATE OR REPLACE 视图变更归 Tab CHANGE + 动词 CREATE。">
-        <button
-          className={verbFilter === 'ALL' ? 'chip active' : 'chip'}
-          onClick={() => onVerbFilter('ALL')}
-        >
-          全部
-        </button>
-        {VERB_CHIPS.map((v) => (
-          <button
-            key={v}
-            className={isVerbOn(v) ? 'chip active' : 'chip'}
-            title={`只看 ${v} 开头语句（当前 ${verbCounts[v]} 条）`}
-            onClick={() => onToggleVerb(v)}
-          >
-            {v} ({verbCounts[v]})
-          </button>
-        ))}
-      </div>
-      <div className="diff-scroll" ref={scrollRef} onScroll={handleScroll}>
-        <table className="diff-table">
-          <thead>
-            <tr>
-              <th>对象</th>
-              <th>类型</th>
-              <th>变更</th>
-              <th>风险</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shownRows.map((r) => (
-              <tr
-                key={r.id}
-                className={selectedId === r.id ? 'diff-row selected' : 'diff-row'}
-                onClick={() => onSelect(selectedId === r.id ? null : r.id)}
-              >
-                <td className="mono">{r.objectName}</td>
-                <td>
-                  <span className="badge b-obj">{r.objectType}</span>
-                </td>
-                <td>
-                  <span className={`badge b-${r.changeType.toLowerCase()}`}>{r.changeType}</span>
-                </td>
-                <td className={riskClass(r.risk)}>{riskLabel(r.risk)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {rows.length === 0 && <div className="empty">空空如也 — 换个 Tab / 类型过滤或清空表过滤试试 🍃</div>}
-        {/* 渲染窗口：全量渲染 3000+ 行会产生 5 万+ DOM 节点，实测单次筛选阻塞主线程约 3s。
-            这里只渲染窗口，滚到底自动加页；过滤结果变化时回到第一页并复位滚动。 */}
-        {hasMoreRows(shownRows.length, rows.length) && (
-          <div className="diff-more">
-            已显示 {shownRows.length} / 共 {rows.length} 条 —— 继续下拉自动加载
           </div>
-        )}
+          <PreflightSuggestions
+            report={preflightReport}
+            items={items}
+            overrides={overrides}
+            onApply={onApplySuggestion}
+            onRevert={onRevertSuggestion}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ScenarioTaskBoard({
+  groups,
+  resultSource,
+  lastCompareRequest,
+  comparing,
+  preflightResults,
+  preflightRunningKey,
+  overrides,
+  aName,
+  bName,
+  onReview,
+  onRunPreflight,
+  onExportPreflight,
+  onApplySuggestion,
+  onRevertSuggestion,
+  onToast,
+}: {
+  groups: ScenarioGroup[];
+  resultSource: ResultSource | null;
+  lastCompareRequest: CompareRequest | null;
+  comparing: boolean;
+  preflightResults: Record<string, PreflightReport>;
+  preflightRunningKey: string | null;
+  overrides: Record<string, string>;
+  aName: string;
+  bName: string;
+  onReview: (card: ScenarioTaskCard) => void;
+  onRunPreflight: (card: ScenarioTaskCard) => void;
+  onExportPreflight: (report: PreflightReport) => void;
+  onApplySuggestion: (edit: SuggestedEdit) => void;
+  onRevertSuggestion: (edit: SuggestedEdit) => void;
+  onToast: (msg: string) => void;
+}) {
+  const canReview = resultSource === 'real' && lastCompareRequest != null && !comparing;
+  if (groups.length === 0) {
+    return (
+      <div className="card">
+        <div className="empty">
+          未选择场景 — 在上方勾选至少一个场景（可多选）后点击「对比 ⚡」，任务板将按场景规则展示 SQL 脚本 🍃
+        </div>
+      </div>
+    );
+  }
+  const hasAnyCard = groups.some((g) => g.cards.length > 0);
+  return (
+    <div className="task-board">
+      {!hasAnyCard && (
+        <div className="card">
+          <div className="empty">所选场景暂无规则 — 点「管理场景」添加规则后再对比 🍃</div>
+        </div>
+      )}
+      {groups.map((group) => (
+        <section className="task-group" key={group.scenario.id} aria-label={`场景 ${group.scenario.name}`}>
+          <div className="task-group-head">
+            <h3>{group.scenario.name}</h3>
+            <span className="hint">{group.cards.length} 条规则</span>
+          </div>
+          <div className="task-cards">
+            {group.cards.map((card) => {
+              const hasTableDdl = card.items.some((it) => it.objectType === 'table');
+              let preflightDisabledReason: string | null = null;
+              if (resultSource !== 'real') {
+                preflightDisabledReason = 'demo 结果不可运行 Preflight';
+              } else if (lastCompareRequest == null) {
+                preflightDisabledReason = '请先完成一次真实比较';
+              } else if (comparing) {
+                preflightDisabledReason = '对比中不可运行 Preflight';
+              } else if (preflightRunningKey != null) {
+                preflightDisabledReason = 'Preflight 运行中…';
+              } else if (!hasTableDdl) {
+                preflightDisabledReason = 'Preflight 仅支持表级 DDL';
+              }
+              const report = preflightResults[card.key];
+              return (
+                <TaskCard
+                  key={card.key}
+                  card={card}
+                  aName={aName}
+                  bName={bName}
+                  canReview={canReview}
+                  preflightReport={report}
+                  preflightRunning={preflightRunningKey === card.key}
+                  preflightDisabledReason={preflightDisabledReason}
+                  overrides={overrides}
+                  onReview={onReview}
+                  onRunPreflight={onRunPreflight}
+                  onExportPreflight={onExportPreflight}
+                  onApplySuggestion={onApplySuggestion}
+                  onRevertSuggestion={onRevertSuggestion}
+                  onToast={onToast}
+                />
+              );
+            })}
+            {group.cards.length === 0 && (
+              <div className="card task-card-empty">
+                <div className="empty">该场景暂无规则 — 点「管理场景」添加规则</div>
+              </div>
+            )}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 审查报告预览弹窗（按任务卡收窄范围，可导出 JSON + Markdown）
+// ---------------------------------------------------------------------------
+
+function ReviewPreviewModal({
+  title,
+  manifest,
+  onClose,
+  onExport,
+}: {
+  title: string;
+  manifest: ReviewManifest;
+  onClose: () => void;
+  onExport: () => void;
+}) {
+  const markdown = useMemo(() => manifestToMarkdown(manifest), [manifest]);
+  return (
+    <div
+      className="modal-mask"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modal modal-wide" role="dialog" aria-label="审查报告预览">
+        <div className="modal-title">审查报告预览 · {title}</div>
+        <div className="review-meta hint">
+          schemaVersion {manifest.schemaVersion} · {manifest.items.length} 条差异 · 覆盖状态 {manifest.coverageStatus.kind}
+          {manifest.scope.scopes.length > 0 ? ` · 范围 ${manifest.scope.scopes.join('/')}` : ''}
+          {manifest.scope.includeData ? ' + data' : ''}
+        </div>
+        <pre className="sql-view review-preview">{markdown}</pre>
+        <div className="modal-actions">
+          <span className="form-hint">导出物无秘密，数据行值已脱敏（JSON + Markdown 一次写盘）。</span>
+          <span className="modal-actions-right">
+            <button className="btn btn-ghost" onClick={onClose}>
+              关闭
+            </button>
+            <button className="btn btn-primary" onClick={onExport}>
+              导出 JSON + Markdown
+            </button>
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -834,9 +1208,9 @@ function PreflightSuggestions({
   if (edits.length === 0) return null;
   const byId = new Map(items.map((it) => [it.id, it]));
   return (
-    <div className="card" role="region" aria-label="可应用的加速建议">
-      <div className="pane-head">
-        <h2>可应用的加速建议（{edits.length}）</h2>
+    <div className="preflight-suggestions" role="region" aria-label="可应用的加速建议">
+      <div className="preflight-suggestions-head">
+        <strong>可应用的加速建议（{edits.length}）</strong>
         <span className="hint">预览 diff → 确认后作用到待导出 DDL（默认不改，可撤销）</span>
       </div>
       {edits.map((edit) => {
@@ -1125,132 +1499,6 @@ function DataSection({
       )}
       <p className="hint">💡 只读生成 INSERT/DELETE/UPDATE，不执行；无主键且无可用 UNIQUE 的表跳过行级 diff，只给行数差异；全列 NOT NULL 的 UNIQUE 键可等价做行身份。</p>
     </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// 右栏：SQL 预览
-// ---------------------------------------------------------------------------
-
-function SqlPreview({
-  tabItems,
-  extraItems = [],
-  selectedId,
-  aName,
-  bName,
-  onToast,
-}: {
-  tabItems: DiffItem[];
-  /** 选中回退（单表已含数据行，默认空；保留参数兼容旧调用）。 */
-  extraItems?: DiffItem[];
-  selectedId: string | null;
-  aName: string;
-  bName: string;
-  onToast: (msg: string) => void;
-}) {
-  const selected = selectedId
-    ? (tabItems.find((it) => it.id === selectedId) ?? extraItems.find((it) => it.id === selectedId) ?? null)
-    : null;
-  const current = selected ? [selected] : tabItems;
-  const hasDrop = current.some((it) => it.changeType === 'DROP');
-
-  // 预览只渲染前 N 条：未选行时 current=tabItems（ALL Tab 下 3135 条），
-  // 全量 highlightSql 会产生 35k+ DOM 节点（实测瓶颈）。选中单行时 current=[selected]，无需限量。
-  // 复制/导出按需在 handler 里算全量，不再每按键重建 3135 条 SQL 文本。
-  const previewCapped = !selected && tabItems.length > SQL_PREVIEW_CAP;
-  const previewText = useMemo(
-    () => buildExportText(selected ? [selected] : tabItems.slice(0, SQL_PREVIEW_CAP), { aName, bName, at: new Date().toISOString() }),
-    // selected 由 tabItems + selectedId 派生，依赖这两者即可。
-    [tabItems, selectedId, selected, aName, bName],
-  );
-  const highlighted = useMemo(() => highlightSql(previewText), [previewText]);
-
-  const confirmDropIfNeeded = (): boolean => {
-    if (!hasDrop) return true;
-    return window.confirm('含 DROP 高危语句，执行前请备份。确认复制吗？');
-  };
-
-  const handleCopy = async (): Promise<void> => {
-    if (current.length === 0) {
-      onToast('暂无 SQL 可复制');
-      return;
-    }
-    if (!confirmDropIfNeeded()) return;
-    // 按需算全量：预览已限量，复制必须含全部 current。
-    const fullText = buildExportText(current, { aName, bName, at: new Date().toISOString() });
-    const ok = await copyText(fullText);
-    onToast(ok ? `已复制 ${current.length} 条 SQL 到剪贴板` : '复制失败：无剪贴板权限');
-  };
-
-  const handleExport = async (): Promise<void> => {
-    if (current.length === 0) {
-      onToast('暂无可导出 SQL');
-      return;
-    }
-    try {
-      // 按需算全量：导出含全部 current，与预览限量无关。
-      const fullText = buildExportText(current, { aName, bName, at: new Date().toISOString() });
-      const outcome = await saveTextFile(
-        `sqldiff_${Date.now()}.sql`,
-        fullText,
-        '导出 SqlDiff SQL',
-      );
-      if (outcome.status === 'canceled') return;
-      const prefix = `已导出 .sql（顺序 DROP→CREATE→CHANGE，共 ${current.length} 条）`;
-      onToast(
-        outcome.status === 'saved'
-          ? exportSavedMessage(prefix, outcome.filePath)
-          : `${prefix}（当前为预览模式，文件由浏览器下载）`,
-      );
-    } catch (e) {
-      onToast(`导出失败：${sanitizeIpcError(e)}`);
-    }
-  };
-
-  return (
-    <aside className="card pane-right">
-      <div className="pane-head">
-        <h2>SQL 预览</h2>
-        <div className="pane-head-actions">
-          <button className="btn btn-primary btn-sm" onClick={() => void handleCopy()}>
-            {selected ? '⧉ 复制单条' : `⧉ 复制当前Tab（${current.length}条）`}
-          </button>
-          <button className="btn btn-sm" onClick={() => void handleExport()}>
-            导出 .sql
-          </button>
-        </div>
-      </div>
-      <div className="sql-mode">
-        {selected
-          ? `· 单条：${selected.objectName}`
-          : previewCapped
-            ? `· 前 ${SQL_PREVIEW_CAP} 条预览（共 ${current.length} 条，复制 / 导出仍含全部）`
-            : `· 当前Tab全部（${current.length}条）`}
-      </div>
-      {hasDrop && (
-        <div className="drop-alert">⚠️ 含 <b>DROP</b> 高危语句：执行前请备份，复制需二次确认。</div>
-      )}
-      {/* <pre> fallback：Monaco 体积大且需 worker，首版用高亮 <pre>（设计允许二选一）。 */}
-      {current.length > 0 ? (
-        <pre className="sql-view" dangerouslySetInnerHTML={{ __html: highlighted }} />
-      ) : (
-        <pre className="sql-view">暂无 SQL — 先对比，再点差异行查看单条</pre>
-      )}
-      <div className="risk-box">
-        <div className="risk-title">🛡 风险说明</div>
-        <div className="risk-text">
-          {current.length > 0
-            ? current.map((it) => `【${it.objectName}】${it.explain ?? '—'}`).join('\n')
-            : '—'}
-        </div>
-        <div className="risk-title">↩ 回滚建议</div>
-        <div className="risk-text">
-          {current.length > 0
-            ? current.map((it) => `【${it.objectName}】${it.rollback ?? '—'}`).join('\n')
-            : '—'}
-        </div>
-      </div>
-    </aside>
   );
 }
 
@@ -1932,8 +2180,8 @@ export default function App() {
   const nodesLoading = useDesktopStore((s) => s.nodesLoading);
   const slotA = useDesktopStore((s) => s.slotA);
   const slotB = useDesktopStore((s) => s.slotB);
-  const scopes = useDesktopStore((s) => s.scopes);
-  const includeData = useDesktopStore((s) => s.includeData);
+  const scenarios = useDesktopStore((s) => s.scenarios);
+  const selectedScenarioIds = useDesktopStore((s) => s.selectedScenarioIds);
   const dataPairs = useDesktopStore((s) => s.dataPairs);
   const dataLists = useDesktopStore((s) => s.dataLists);
   const dataListsLoading = useDesktopStore((s) => s.dataListsLoading);
@@ -1942,13 +2190,7 @@ export default function App() {
   const dataThreshold = useDesktopStore((s) => s.dataThreshold);
   const dataInsertBatch = useDesktopStore((s) => s.dataInsertBatch);
   const tableFilter = useDesktopStore((s) => s.tableFilter);
-  const diffFilter = useDesktopStore((s) => s.diffFilter);
-  const objectTypeFilter = useDesktopStore((s) => s.objectTypeFilter);
-  const aspectFilter = useDesktopStore((s) => s.aspectFilter);
-  const verbFilter = useDesktopStore((s) => s.verbFilter);
   const items = useDesktopStore((s) => s.items);
-  const selectedId = useDesktopStore((s) => s.selectedId);
-  const stats = useDesktopStore((s) => s.stats);
   const lastCompareRequest = useDesktopStore((s) => s.lastCompareRequest);
   const comparing = useDesktopStore((s) => s.comparing);
   const progress = useDesktopStore((s) => s.progress);
@@ -1959,8 +2201,8 @@ export default function App() {
   const visibility = useDesktopStore((s) => s.visibility);
   const resultError = useDesktopStore((s) => s.resultError);
   const toast = useDesktopStore((s) => s.toast);
-  const lastPreflightResult = useDesktopStore((s) => s.lastPreflightResult);
-  const preflightRunning = useDesktopStore((s) => s.preflightRunning);
+  const preflightResults = useDesktopStore((s) => s.preflightResults);
+  const preflightRunningKey = useDesktopStore((s) => s.preflightRunningKey);
 
   const setLeftTab = useDesktopStore((s) => s.setLeftTab);
   const setNodeKeyword = useDesktopStore((s) => s.setNodeKeyword);
@@ -1968,8 +2210,11 @@ export default function App() {
   const setSlot = useDesktopStore((s) => s.setSlot);
   const swapSlots = useDesktopStore((s) => s.swapSlots);
   const clearSlots = useDesktopStore((s) => s.clearSlots);
-  const toggleScope = useDesktopStore((s) => s.toggleScope);
-  const toggleIncludeData = useDesktopStore((s) => s.toggleIncludeData);
+  const toggleScenarioSelected = useDesktopStore((s) => s.toggleScenarioSelected);
+  const saveScenario = useDesktopStore((s) => s.saveScenario);
+  const duplicateScenarioById = useDesktopStore((s) => s.duplicateScenarioById);
+  const removeScenario = useDesktopStore((s) => s.removeScenario);
+  const resetScenarios = useDesktopStore((s) => s.resetScenarios);
   const setDataPairB = useDesktopStore((s) => s.setDataPairB);
   const setDataBatchRows = useDesktopStore((s) => s.setDataBatchRows);
   const setDataThreshold = useDesktopStore((s) => s.setDataThreshold);
@@ -1979,14 +2224,6 @@ export default function App() {
   const setConfirmDataThreshold = useDesktopStore((s) => s.setConfirmDataThreshold);
   const refreshDataTables = useDesktopStore((s) => s.refreshDataTables);
   const setTableFilter = useDesktopStore((s) => s.setTableFilter);
-  const setDiffFilter = useDesktopStore((s) => s.setDiffFilter);
-  const setObjectTypeFilter = useDesktopStore((s) => s.setObjectTypeFilter);
-  const toggleObjectType = useDesktopStore((s) => s.toggleObjectType);
-  const toggleAspect = useDesktopStore((s) => s.toggleAspect);
-  const setAspectFilter = useDesktopStore((s) => s.setAspectFilter);
-  const setVerbFilter = useDesktopStore((s) => s.setVerbFilter);
-  const toggleVerb = useDesktopStore((s) => s.toggleVerb);
-  const selectDiff = useDesktopStore((s) => s.selectDiff);
   const setToast = useDesktopStore((s) => s.setToast);
   const toggleStar = useDesktopStore((s) => s.toggleStar);
   const refreshNodes = useDesktopStore((s) => s.refreshNodes);
@@ -2011,6 +2248,10 @@ export default function App() {
   const [visibilityOpen, setVisibilityOpen] = useState(false);
   // Preflight 历史对比弹窗：renderer-only UI 状态（独立视图，不动现有 preflight 面板逻辑）。
   const [preflightHistoryOpen, setPreflightHistoryOpen] = useState(false);
+  // 场景管理弹窗：renderer-only UI 状态（配置本身在 store + localStorage）。
+  const [scenarioModalOpen, setScenarioModalOpen] = useState(false);
+  // 审查报告预览弹窗：renderer-only UI 状态（manifest 为当前卡的纯函数投影）。
+  const [reviewPreview, setReviewPreview] = useState<{ title: string; manifest: ReviewManifest } | null>(null);
   // SQL 联动：已应用的加速改写（diffItemId → 改写后 SQL；空 = 默认不改交付物，可撤销）。
   const [suggestedSqlOverrides, setSuggestedSqlOverrides] = useState<Record<string, string>>({});
 
@@ -2039,118 +2280,23 @@ export default function App() {
     return () => document.removeEventListener('keydown', onKey);
   }, [runCompare]);
 
-  // 关键字过滤做 debounce：输入框保持即时响应，只延迟这条重计算链。
-  // 刻意不在输入端 debounce——tableFilter 同时会传给 compare.run，
-  // 那里若被延迟，按 ⌘/Ctrl+Enter 可能用到旧值去查表。
-  const [kwNow, setKwNow] = useState(tableFilter);
-  useEffect(() => {
-    const t = setTimeout(() => setKwNow(tableFilter), KEYWORD_DEBOUNCE_MS);
-    return () => clearTimeout(t);
-  }, [tableFilter]);
-  const kw = kwNow.trim().toLowerCase();
-  // 检索键预计算：原先每次按键都对全量 items 的 objectName/sql 做 toLowerCase()，
-  // 3135 条 × KB 级 SQL ≈ 每按键数 MB 字符串分配。改为 items 变化时算一次。
-  // 内存代价：多存一份小写副本（约数 MB），换取按键 O(n) 的 includes。
-  // 只有表与数据行参与关键字（与 fetchMetadata/postFilterResult 语义一致），故只索引这两类。
-  const searchIndex = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const it of items) {
-      if (it.objectType !== 'table' && it.objectType !== 'data') continue;
-      m.set(it.id, `${it.objectName}\n${it.sql}`.toLowerCase());
-    }
-    return m;
-  }, [items]);
-  // R4 单表统一过滤链（结构 + 数据同表，复制/导出与 DiffTable 行同源，复制=所见）：
-  // 关键字（仅作用于表 + 数据行）→ 对象（多选 OR）→ 切面（多选 OR）→ CREATE/DROP/CHANGE Tab + 动词（多选 OR）；组间 AND。
-  const byKw = useMemo(
+  // 场景驱动对比：数据场景决定是否展示数据映射区；任务板由所选场景规则派生。
+  const needsData = useMemo(
+    () => requiredScopesForScenarios(scenarios, selectedScenarioIds).includeData,
+    [scenarios, selectedScenarioIds],
+  );
+  // SQL 联动：待导出/展示文本统一叠加已应用的加速改写（原始 items 仍供 Preflight / 匹配）。
+  const effectiveItems = useMemo(
     () =>
-      kw
-        ? items.filter((it) => {
-            if (it.objectType !== 'table' && it.objectType !== 'data') return true;
-            return searchIndex.get(it.id)?.includes(kw) ?? true;
-          })
-        : items,
-    [items, kw, searchIndex],
-  );
-  const objSet = useMemo(
-    () => (objectTypeFilter === 'ALL' ? null : new Set<ObjectTypeWithData>(objectTypeFilter)),
-    [objectTypeFilter],
-  );
-  const byObj = useMemo(
-    () =>
-      objSet === null || objSet.size === 0 ? byKw : byKw.filter((it) => objSet.has(it.objectType)),
-    [byKw, objSet],
-  );
-  // 对象 chip 计数基座（对象自身不过滤，保证开关可逆可见）。
-  const objCounts = useMemo(() => {
-    const c: Record<ObjectTypeWithData, number> = {
-      table: 0,
-      view: 0,
-      procedure: 0,
-      function: 0,
-      data: 0,
-    };
-    for (const it of byKw) c[it.objectType] += 1;
-    return c;
-  }, [byKw]);
-  const aspSet = useMemo(
-    () => (aspectFilter === 'ALL' ? null : new Set<StmtAspect>(aspectFilter)),
-    [aspectFilter],
-  );
-  const byAspect = useMemo(
-    () =>
-      aspSet === null || aspSet.size === 0
-        ? byObj
-        : byObj.filter((it) => (it.aspects ?? []).some((a) => aspSet.has(a))),
-    [byObj, aspSet],
-  );
-  // 切面子标签：仅 DROP / CHANGE Tab 出现（ALL / CREATE 不细分）。
-  const aspectScope = useMemo(() => aspectScopeFor(diffFilter), [diffFilter]);
-  // 子标签计数基座 = 已按 Tab 收窄、但**尚未按切面收窄**的列表（故取自 byObj 而非 byAspect）。
-  // 若误用 byAspect，计数会包含切面过滤自身：选中「表」后其余切面全变 0 → 全部 disabled →
-  // 多选 OR 直接失效（用户无法再叠加第二个切面）。这正是 AC4 要求「不以自身为基数」。
-  const byTab = useMemo(
-    () =>
-      diffFilter === 'ALL' ? byObj : byObj.filter((it) => it.changeType === diffFilter),
-    [byObj, diffFilter],
-  );
-  const aspectCounts = useMemo(() => countAspects(byTab), [byTab]);
-  const counts = useMemo(() => {
-    const c: Record<DiffFilter, number> = { ALL: byAspect.length, CREATE: 0, DROP: 0, CHANGE: 0 };
-    for (const it of byAspect) c[it.changeType] += 1;
-    return c;
-  }, [byAspect]);
-  // R7 动词桶（多选 OR；空/'ALL' = 不限）：单表统一约束，与对象/切面/Tab 正交 AND。
-  // 计数基座取 Tab/动词过滤前的列表（同 INDEX chip 模式，保证开关可逆可见）；
-  // Tab 计数（counts）亦不扣减动词，对称可逆。
-  const verbSet = useMemo(
-    () => (verbFilter === 'ALL' ? null : new Set<Verb>(verbFilter)),
-    [verbFilter],
-  );
-  const verbCounts = useMemo(() => {
-    const c: Record<Verb, number> = { CREATE: 0, DROP: 0, ALTER: 0, INSERT: 0, UPDATE: 0, DELETE: 0, OTHER: 0 };
-    for (const it of byAspect) c[verbOf(it.sql)] += 1;
-    return c;
-  }, [byAspect]);
-  const tabItems = useMemo(
-    () =>
-      byAspect.filter(
-        (it) =>
-          (diffFilter === 'ALL' || it.changeType === diffFilter) &&
-          (verbSet === null || verbSet.size === 0 || verbSet.has(verbOf(it.sql))),
-      ),
-    [byAspect, diffFilter, verbSet],
-  );
-  // SQL 联动：待导出文本 = tabItems 叠加已应用改写（DiffTable 行保持原文，交付物才变）。
-  const effectiveTabItems = useMemo(
-    () =>
-      tabItems.map((it) =>
+      items.map((it) =>
         suggestedSqlOverrides[it.id] != null ? { ...it, sql: suggestedSqlOverrides[it.id] } : it,
       ),
-    [tabItems, suggestedSqlOverrides],
+    [items, suggestedSqlOverrides],
   );
-  // DML 空提示条用（数据行已并入主表，此处仅判空指引勾选「数据」）。
-  const dataItems = useMemo(() => items.filter((it) => it.objectType === 'data'), [items]);
+  const scenarioGroups = useMemo(
+    () => buildScenarioTaskCards(effectiveItems, scenarios, selectedScenarioIds),
+    [effectiveItems, scenarios, selectedScenarioIds],
+  );
   const needConfirm = useMemo(
     () => dataStatus.some((t) => t.status === 'confirm-needed'),
     [dataStatus],
@@ -2173,10 +2319,9 @@ export default function App() {
   };
 
   // 覆盖跳过计数：仅在存在未检查对象时出现；全部成功时界面保持安静。
-  const skippedCount = (coverage?.skipped.length ?? 0);
+  const skippedCount = coverage?.skipped.length ?? 0;
   // 授权盲区（比较范围）提示：excluded 非空 → 有对象因授权未参与比较；
   // reliable=false → 连"是否完整"都无法证明，措辞必须更强（绝不暗示范围已完整）。
-  // 两者都不成立（excluded 为空且判据可靠）→ 不渲染任何提示位，界面保持安静。
   const visExcludedCount = visibility?.excluded.length ?? 0;
   const visUnreliable = visibility != null && !visibility.reliable;
   const visShow = visibility != null && (visExcludedCount > 0 || visUnreliable);
@@ -2190,17 +2335,6 @@ export default function App() {
   useEffect(() => {
     setVisibilityOpen(false);
   }, [visibility]);
-  // Tab 切换时清理该 Tab 不适用的切面选择。
-  // 不做这一步会出现「静默空列表」：在 DROP 下选了「表」再切到 CHANGE（无 table 切面），
-  // 结果为空且界面上没有任何可见原因。裁剪后为空则回落 ALL。
-  useEffect(() => {
-    const cur = aspectFilter;
-    const next = pruneAspectFilter(cur, diffFilter);
-    const unchanged =
-      cur === next ||
-      (Array.isArray(cur) && Array.isArray(next) && cur.length === next.length && cur.every((a, i) => a === next[i]));
-    if (!unchanged) setAspectFilter(next);
-  }, [diffFilter, aspectFilter, setAspectFilter]);
 
   const status = comparing
     ? (progress || '对比中…')
@@ -2290,31 +2424,15 @@ export default function App() {
     setLegacyImportOpen(true);
   };
 
-  // 审查报告导出：仅真实比较可用（demo 结果不提供导出入口）。
-  // manifest 构建在 renderer 侧纯函数完成（不重跑比较、不落盘），
-  // 下载内容层面对 data 项脱敏；导出物不含秘密与未经裁定的行值。
-  const canExportManifest = resultSource === 'real' && lastCompareRequest != null && !comparing;
-
-  // Preflight 门控：需真实比较可用 + 非运行中 + 至少 1 个表级 DDL 项。
-  const canRunPreflight =
-    resultSource === 'real' &&
-    lastCompareRequest != null &&
-    !comparing &&
-    !preflightRunning &&
-    items.some((i) => i.objectType === 'table');
-
-  const handleRunPreflight = async (): Promise<void> => {
-    if (!canRunPreflight) {
-      setToast('请先完成一次真实比较（不含数据 DML）');
-      return;
-    }
-    await runPreflight();
-  };
-
-  // SQL 联动：新结果到来时清空已应用改写（id 复用但 SQL 可能已变，避免错套）。
+  // SQL 联动：新结果 / Preflight 结果变化时清空已应用改写（id 复用但 SQL 可能已变，避免错套）。
   useEffect(() => {
     setSuggestedSqlOverrides({});
-  }, [items, lastPreflightResult]);
+  }, [items, preflightResults]);
+
+  // 任务卡 Preflight：只把该规则命中的原始 items 交给 store（内部再筛表级 DDL）。
+  const handleRunPreflightCard = (card: ScenarioTaskCard): void => {
+    void runPreflight(card.key, itemsForRule(items, card.rule));
+  };
 
   const handleApplySuggestion = (edit: SuggestedEdit): void => {
     const diffItemId = diffItemIdOfSuggestion(edit.issueId);
@@ -2349,12 +2467,7 @@ export default function App() {
     setToast(`已撤销 ${edit.tableName} 的加速改写（恢复原文）`);
   };
 
-  const handleExportPreflight = async (): Promise<void> => {
-    const result = lastPreflightResult;
-    if (!result) {
-      setToast('暂无可导出的 Preflight 报告（先运行 Preflight）');
-      return;
-    }
+  const handleExportPreflight = async (result: PreflightReport): Promise<void> => {
     try {
       const names = preflightFileNames(result.checkedAt);
       const jsonContent = serializePreflight(result);
@@ -2380,38 +2493,44 @@ export default function App() {
     }
   };
 
-  const handleExportManifest = async (): Promise<void> => {
-    if (!lastCompareRequest) {
-      setToast('暂无可导出的审查报告（先完成一次真实比较）');
+  const handleOpenReview = async (card: ScenarioTaskCard): Promise<void> => {
+    if (resultSource !== 'real' || !lastCompareRequest) {
+      setToast('仅真实比较可生成审查报告预览');
       return;
     }
     try {
       const api = (window as unknown as { sqldiff?: SqlDiffApi }).sqldiff ?? null;
       const appVersion = api ? await api.app.version() : '0.0.0';
+      const cardItems = card.items;
       const result: CompareResult = {
-        items,
-        stats: stats ?? {
-          ALL: 0,
-          CREATE: 0,
-          DROP: 0,
-          CHANGE: 0,
-          INDEX: 0,
-          DML: { INSERT: 0, DELETE: 0, UPDATE: 0 },
-        },
+        items: cardItems,
+        stats: recountStats(cardItems),
         ...(dataStatus.length > 0 ? { dataTables: dataStatus } : {}),
-        source: resultSource ?? 'real',
+        source: resultSource,
         ...(coverage ? { coverage } : {}),
         ...(visibility ? { visibility } : {}),
       };
-      const m = buildManifest({
+      const manifest = buildManifest({
         result,
         request: lastCompareRequest,
         aAlias: aliasOf(slotA),
         bAlias: aliasOf(slotB),
         appVersion,
       });
+      setReviewPreview({
+        title: `${card.scenarioName} · ${ruleLabel(card.rule)}`,
+        manifest,
+      });
+    } catch (e) {
+      setToast(`生成审查报告失败：${sanitizeIpcError(e)}`);
+    }
+  };
+
+  const handleExportReview = async (): Promise<void> => {
+    if (!reviewPreview) return;
+    try {
+      const m = reviewPreview.manifest;
       const names = manifestFileNames(m.exportedAt);
-      // JSON + Markdown 走同一次「选目录」，避免连弹两次对话框。
       const outcome = await saveTextFiles(
         [
           { name: names.jsonFileName, content: serializeManifest(m) },
@@ -2428,6 +2547,7 @@ export default function App() {
       } else {
         setToast(`${prefix}（当前为预览模式，文件由浏览器下载）`);
       }
+      setReviewPreview(null);
     } catch (e) {
       setToast(`导出失败：${sanitizeIpcError(e)}`);
     }
@@ -2486,8 +2606,8 @@ export default function App() {
             nodes={nodes}
             slotA={slotA}
             slotB={slotB}
-            scopes={scopes}
-            includeData={includeData}
+            scenarios={scenarios}
+            selectedScenarioIds={selectedScenarioIds}
             tableFilter={tableFilter}
             comparing={comparing}
             progress={progress}
@@ -2500,13 +2620,13 @@ export default function App() {
               setToast('已交换 A ⇄ B（等价老 --reverse）');
             }}
             onClear={clearSlots}
-            onToggleScope={toggleScope}
-            onToggleIncludeData={toggleIncludeData}
+            onToggleScenario={toggleScenarioSelected}
+            onManageScenarios={() => setScenarioModalOpen(true)}
             onTableFilter={setTableFilter}
             onRun={() => void runCompare()}
             onCancel={() => void cancelCompare()}
           />
-          {includeData && (
+          {needsData && (
             <DataSection
               lists={dataLists}
               listsLoading={dataListsLoading}
@@ -2604,63 +2724,32 @@ export default function App() {
                 </div>
               </div>
             </div>
+          ) : resultSource === null ? (
+            <div className="card">
+              <div className="empty">
+                选择场景并点击「对比 ⚡」后，此处按场景规则展示 SQL 任务卡（每卡支持复制 / 导出 / 审查 / Preflight）🍃
+              </div>
+            </div>
           ) : (
-            <>
-              <DiffTable
-                counts={counts}
-                total={items.length}
-                visibleCount={tabItems.length}
-                rows={tabItems}
-                diffFilter={diffFilter}
-                objectTypeFilter={objectTypeFilter}
-                aspectFilter={aspectFilter}
-                aspectScope={aspectScope}
-                aspectCounts={aspectCounts}
-                objCounts={objCounts}
-                verbFilter={verbFilter}
-                verbCounts={verbCounts}
-                onDiffFilter={setDiffFilter}
-                onObjFilter={setObjectTypeFilter}
-                onToggleObj={toggleObjectType}
-                onToggleAspect={toggleAspect}
-                onAspectFilter={setAspectFilter}
-                onVerbFilter={setVerbFilter}
-                onToggleVerb={toggleVerb}
-                onSelect={selectDiff}
-                selectedId={selectedId}
-                onExportManifest={() => void handleExportManifest()}
-                canExportManifest={canExportManifest}
-                onRunPreflight={() => void handleRunPreflight()}
-                canRunPreflight={canRunPreflight}
-                preflightRunning={preflightRunning}
-                lastPreflightResult={lastPreflightResult}
-                onExportPreflight={() => void handleExportPreflight()}
-              />
-              {lastPreflightResult && !resultError && (
-                <PreflightSuggestions
-                  report={lastPreflightResult}
-                  items={items}
-                  overrides={suggestedSqlOverrides}
-                  onApply={handleApplySuggestion}
-                  onRevert={handleRevertSuggestion}
-                />
-              )}
-              {dataItems.length === 0 && dataStatus.length === 0 && (
-                <div className="card">
-                  <div className="empty">暂无数据行 — 勾选「数据」范围并对比后，INSERT / DELETE / UPDATE 行与结构同表展示（可用“数据”对象 chip + 动词 DML 组定位）🍃</div>
-                </div>
-              )}
-            </>
+            <ScenarioTaskBoard
+              groups={scenarioGroups}
+              resultSource={resultSource}
+              lastCompareRequest={lastCompareRequest}
+              comparing={comparing}
+              preflightResults={preflightResults}
+              preflightRunningKey={preflightRunningKey}
+              overrides={suggestedSqlOverrides}
+              aName={aliasOf(slotA)}
+              bName={aliasOf(slotB)}
+              onReview={(card) => void handleOpenReview(card)}
+              onRunPreflight={handleRunPreflightCard}
+              onExportPreflight={(report) => void handleExportPreflight(report)}
+              onApplySuggestion={handleApplySuggestion}
+              onRevertSuggestion={handleRevertSuggestion}
+              onToast={setToast}
+            />
           )}
         </section>
-
-        <SqlPreview
-          tabItems={effectiveTabItems}
-          selectedId={selectedId}
-          aName={aliasOf(slotA)}
-          bName={aliasOf(slotB)}
-          onToast={setToast}
-        />
       </main>
 
       {/*
@@ -2727,6 +2816,25 @@ export default function App() {
         <PreflightHistoryModal
           onClose={() => setPreflightHistoryOpen(false)}
           onToast={setToast}
+        />
+      )}
+      {scenarioModalOpen && (
+        <ScenarioModal
+          scenarios={scenarios}
+          onClose={() => setScenarioModalOpen(false)}
+          onSaveScenario={saveScenario}
+          onDuplicateScenario={duplicateScenarioById}
+          onRemoveScenario={removeScenario}
+          onResetScenarios={resetScenarios}
+          onToast={setToast}
+        />
+      )}
+      {reviewPreview && (
+        <ReviewPreviewModal
+          title={reviewPreview.title}
+          manifest={reviewPreview.manifest}
+          onClose={() => setReviewPreview(null)}
+          onExport={() => void handleExportReview()}
         />
       )}
       {toast && <div className="toast show">{toast}</div>}

@@ -162,16 +162,16 @@ npm run e2e:export:ui            # 导出按钮 UI 可达性（E2E_RUN_EXPORT_UI
 
 ### 导出按钮 UI 可达性（`export-ui.spec.ts`）
 
-`导出 Preflight 报告` 读 renderer 的 React state `lastPreflightResult`，**只有真实点击 UI 才会设它**；
+每张任务卡的 `Preflight` 结果存在 renderer store 的 `preflightResults[cardKey]`，**只有真实点击卡片按钮才会设它**；
 `page.evaluate(() => api.preflight.run(...))` 这类 API 直调**设不了**，所以既有的真机 preflight spec
 （全部走 API）验证不到导出层。本 spec 走完整链路：
 
 ```
-UI 建两个节点（真实表单，凭据进 vault）→ 对比 ⚡ → 运行 Preflight
-  → 导出 Preflight 报告 → 导出审查报告
+UI 建两个节点（真实表单，凭据进 vault）→ 选场景 → 对比 ⚡ → 任务卡上点 Preflight
+  → 导出 Preflight 报告 → 任务卡点「审查」→ 预览弹窗 → 导出 JSON + Markdown
 ```
 
-`canRunPreflight`（`App.tsx:673`）要求「真实比较 + ≥1 条表级 DDL 项」，因此 fixture 必须建
+任务卡 Preflight 门控要求「真实比较 + 该卡 ≥1 条表级 DDL 项」，因此 fixture 必须建
 **A/B 两个库**（B 比 A 多一列 → ADD COLUMN）。一次比较同时喂饱两个导出 —— 这正是
 `frontend/quality-guidelines.md:69` 要求的 "same CDP harness run"。`afterAll` 里两库都删。
 

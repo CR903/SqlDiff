@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompareResult, DataTableStatus } from '../../src-core/types';
+import { defaultScenarios, resolveSelectedScenarioIds } from '../../src-core/scenario';
 import type { SqlDiffApi } from '../../src-main/preload';
 import { useDesktopStore } from '../../src-renderer/store';
 
@@ -33,19 +34,21 @@ function stubApi(run: () => Promise<CompareResult>): SqlDiffApi {
 }
 
 function resetStore(): void {
+  const scenarios = defaultScenarios();
   useDesktopStore.setState({
     slotA: 'n-prod',
     slotB: 'n-staging',
-    scopes: ['table', 'view'],
+    scenarios,
+    selectedScenarioIds: resolveSelectedScenarioIds(null, scenarios),
     tableFilter: '',
-    includeData: false,
     dataPairs: [],
     comparing: false,
     items: [],
     dataStatus: [],
-    selectedId: null,
     stats: null,
     lastCompareRequest: null,
+    preflightResults: {},
+    preflightRunningKey: null,
     resultSource: null,
     coverage: null,
     visibility: null,
@@ -61,40 +64,67 @@ afterEach(() => {
   resetStore();
 });
 
-describe('runCompare 门禁：至少勾选一个对比范围（R2）', () => {
-  it('结构与数据都没勾 → 拒绝运行，不打后端，toast 给出可操作提示', async () => {
+describe('runCompare 门禁：至少选择一个含规则的场景', () => {
+  it('未选任何场景 → 拒绝运行，不打后端，toast 给出可操作提示', async () => {
     const api = stubApi(async () => result());
     vi.stubGlobal('window', { sqldiff: api });
-    useDesktopStore.setState({ scopes: [], includeData: false });
+    useDesktopStore.setState({ selectedScenarioIds: [] });
 
     await useDesktopStore.getState().runCompare();
 
     expect(api.compare.run).not.toHaveBeenCalled();
-    expect(useDesktopStore.getState().toast).toContain('至少勾选一个对比范围');
+    expect(useDesktopStore.getState().toast).toContain('请至少选择一个场景');
     expect(useDesktopStore.getState().comparing).toBe(false);
   });
 
-  it('只勾数据（结构全不勾）→ 合法态，放行', async () => {
+  it('所选场景为空规则 → 拒绝运行', async () => {
     const api = stubApi(async () => result());
     vi.stubGlobal('window', { sqldiff: api });
-    useDesktopStore.setState({ scopes: [], includeData: true });
+    const scenarios = defaultScenarios();
+    useDesktopStore.setState({
+      scenarios: [...scenarios, { id: 'empty', name: '空场景', rules: [] }],
+      selectedScenarioIds: ['empty'],
+    });
+
+    await useDesktopStore.getState().runCompare();
+
+    expect(api.compare.run).not.toHaveBeenCalled();
+    expect(useDesktopStore.getState().toast).toContain('请至少选择一个场景');
+  });
+
+  it('仅选中数据场景 → 合法态，请求 scopes 只含 data 且 includeData=true', async () => {
+    const api = stubApi(async () => result());
+    vi.stubGlobal('window', { sqldiff: api });
+    useDesktopStore.setState({ selectedScenarioIds: ['builtin-data'] });
 
     await useDesktopStore.getState().runCompare();
 
     expect(api.compare.run).toHaveBeenCalledTimes(1);
-    // 发出的请求即 store 归一前的原始意图：结构为空 + data。
     const sent = vi.mocked(api.compare.run).mock.calls[0][0];
     expect(sent.scopes).toEqual(['data']);
+    expect(sent.includeData).toBe(true);
+  });
+
+  it('多场景并集：字段 + 视图 + 数据 → scopes=[table,view,data]（列/索引映射 table）', async () => {
+    const api = stubApi(async () => result());
+    vi.stubGlobal('window', { sqldiff: api });
+    // builtin-column/table/index 都映射 table；只选 column + view + data 仍含 table。
+    useDesktopStore.setState({ selectedScenarioIds: ['builtin-column', 'builtin-view', 'builtin-data'] });
+
+    await useDesktopStore.getState().runCompare();
+
+    const sent = vi.mocked(api.compare.run).mock.calls[0][0];
+    expect(sent.scopes).toEqual(['table', 'view', 'data']);
     expect(sent.includeData).toBe(true);
   });
 });
 
 describe('lastComboText 如实反映执行范围（R3）', () => {
-  it('只勾数据 → 显示为 `data`，不出现前导斜杠 `· /data`', async () => {
+  it('只选数据场景 → 显示为 `data`，不出现前导斜杠 `· /data`', async () => {
     vi.stubGlobal('window', {
       sqldiff: stubApi(async () => result({ dataTables: [doneTable('users')] })),
     });
-    useDesktopStore.setState({ scopes: [], includeData: true });
+    useDesktopStore.setState({ selectedScenarioIds: ['builtin-data'] });
 
     await useDesktopStore.getState().runCompare();
 
@@ -104,23 +134,41 @@ describe('lastComboText 如实反映执行范围（R3）', () => {
     expect(text).not.toContain('/data');
   });
 
-  it('结构 + 数据 → `table/view/data`，分隔符与既有格式一致', async () => {
+  it('表/视图 + 数据场景 → `table/view/data`，分隔符与既有格式一致', async () => {
     vi.stubGlobal('window', { sqldiff: stubApi(async () => result()) });
-    useDesktopStore.setState({ scopes: ['table', 'view'], includeData: true });
+    useDesktopStore.setState({
+      selectedScenarioIds: ['builtin-table', 'builtin-view', 'builtin-data'],
+    });
 
     await useDesktopStore.getState().runCompare();
 
     expect(useDesktopStore.getState().lastComboText).toContain(' · table/view/data · ');
   });
 
-  it('仅结构、无数据 → `table/view`，末尾无悬空斜杠', async () => {
+  it('仅表/视图场景、无数据 → `table/view`，末尾无悬空斜杠', async () => {
     vi.stubGlobal('window', { sqldiff: stubApi(async () => result()) });
-    useDesktopStore.setState({ scopes: ['table', 'view'], includeData: false });
+    useDesktopStore.setState({ selectedScenarioIds: ['builtin-table', 'builtin-view'] });
 
     await useDesktopStore.getState().runCompare();
 
     const text = useDesktopStore.getState().lastComboText;
     expect(text).toContain(' · table/view · ');
     expect(text).not.toContain('view/');
+  });
+});
+
+describe('runCompare 清空按卡 Preflight 状态', () => {
+  it('成功对比清空旧 preflightResults / preflightRunningKey', async () => {
+    const fakeReport = { schemaVersion: 1 } as never;
+    vi.stubGlobal('window', { sqldiff: stubApi(async () => result()) });
+    useDesktopStore.setState({
+      preflightResults: { 's:r': fakeReport },
+      preflightRunningKey: 's:r',
+    });
+
+    await useDesktopStore.getState().runCompare();
+
+    expect(useDesktopStore.getState().preflightResults).toEqual({});
+    expect(useDesktopStore.getState().preflightRunningKey).toBeNull();
   });
 });

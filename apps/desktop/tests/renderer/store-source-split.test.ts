@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompareResult } from '../../src-core/types';
+import { defaultScenarios, resolveSelectedScenarioIds } from '../../src-core/scenario';
 import type { SqlDiffApi } from '../../src-main/preload';
 import { useDesktopStore } from '../../src-renderer/store';
 
@@ -28,19 +29,21 @@ function stubApi(run: () => Promise<CompareResult>): SqlDiffApi {
 }
 
 function resetStore(): void {
+  const scenarios = defaultScenarios();
   useDesktopStore.setState({
     slotA: 'n-prod',
     slotB: 'n-staging',
-    scopes: ['table', 'view'],
+    scenarios,
+    selectedScenarioIds: resolveSelectedScenarioIds(null, scenarios),
     tableFilter: '',
-    includeData: false,
     dataPairs: [],
     comparing: false,
     items: [],
     dataStatus: [],
-    selectedId: null,
     stats: null,
     lastCompareRequest: null,
+    preflightResults: {},
+    preflightRunningKey: null,
     resultSource: null,
     coverage: null,
     visibility: null,

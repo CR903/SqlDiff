@@ -57,12 +57,12 @@ apps/desktop/
 
 ## Reference-Only Areas
 
-- `apps/desktop-mock/index.html` is an interaction reference for the three-pane layout. Do not make it the source of business behavior or modify it to fix a production bug.
+- `apps/desktop-mock/index.html` is an interaction reference only; production is the two-column layout (left `NodeLibrary` + main `CompareSlots` / `ScenarioTaskBoard`). Do not make it the source of business behavior or modify it to fix a production bug.
 - `dist-main/`, `dist-renderer/`, and `release/` are generated and gitignored. Source maps and packaged output are not edit points.
 
 ## Naming and Placement
 
-- Use kebab-case for modules (`compare-filter.ts`, `data-fetch.ts`) and PascalCase for React components (`NodeLibrary`, `SqlPreview`).
+- Use kebab-case for modules (`compare-filter.ts`, `scenario.ts`, `data-fetch.ts`) and PascalCase for React components (`NodeLibrary`, `ScenarioTaskBoard`, `TaskCard`).
 - Use camelCase for functions and methods, and uppercase snake case for constants such as `MAX_CONCURRENCY` and `HISTORY_LIMIT`.
 - Tests are `<module>.test.ts` under `tests/`, in the directory mirroring the tested source directory; they are never colocated with the implementation. `tests/core/vault.test.ts` is the cross-layer exception because it exercises `src-main/vault.ts` and `src-main/store-json.ts`; keep that exception visible rather than inventing a second test location. Renderer-only pure helpers stay in `src-renderer`; logic needed by both processes belongs in `src-core`.
 - Use `.mjs` for repository tooling executed directly by Node, as in `scripts/generate-icon.mjs`.

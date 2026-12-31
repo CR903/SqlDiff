@@ -2,9 +2,9 @@
 
 ## 1. Scope / Trigger
 
-Use this contract whenever adding or changing SqlDiff's review-manifest export (`导出审查报告`). The manifest turns one real comparison into a versioned, secret-free JSON/Markdown artifact for handoff. It is a deterministic projection of `CompareResult`, not a new data store: no re-run, no persistence, no SQL execution entry point.
+Use this contract whenever adding or changing SqlDiff's review-manifest export (task-card「审查」preview →「导出 JSON + Markdown」). The manifest turns one real comparison into a versioned, secret-free JSON/Markdown artifact for handoff. It is a deterministic projection of `CompareResult`, not a new data store: no re-run, no persistence, no SQL execution entry point.
 
-Source of truth: `apps/desktop/src-core/manifest.ts`, the `导出审查报告` button in `src-renderer/App.tsx`, and the `app.version` IPC handler in `src-main/main.ts` / `src-main/preload.ts`.
+Source of truth: `apps/desktop/src-core/manifest.ts`, the per-card review preview/export in `src-renderer/App.tsx` (`handleOpenReview` / `handleExportReview`), and the `app.version` IPC handler in `src-main/main.ts` / `src-main/preload.ts`.
 
 ## 2. Signatures
 
@@ -41,7 +41,7 @@ Manifest build and serialization run entirely in the renderer as pure functions.
 
 ## 3. Contracts
 
-- **Real-only**: `buildManifest` throws `manifest: 演示结果不可导出审查报告，请先完成一次真实比较` when `result.source === 'demo'`. The UI disables the export button unless `resultSource === 'real'` and `lastCompareRequest` is set.
+- **Real-only**: `buildManifest` throws `manifest: 演示结果不可导出审查报告，请先完成一次真实比较` when `result.source === 'demo'`. The UI disables each task card's「审查」button unless `resultSource === 'real'` and `lastCompareRequest` is set. The manifest for a card is built from that card's effective items with `recountStats(cardItems)`; the last real `CompareRequest` and global `coverage`/`visibility` are reused; schema is unchanged.
 - **Deterministic projection**: field order is the type-declaration order (object literal insertion order); `serializeManifest` is byte-stable for identical input, matching the DBeaver export determinism contract.
 - **No rollback / explain**: `ReviewManifestItem` deliberately omits both. Achieved by not copying the fields, never by copy-then-delete.
 - **Secret boundary**: manifest JSON/Markdown must never contain `password`, `sshPassword`, `privateKey`, `passphrase`, `vaultCiphertext`, `userPassword`, `SecretBundle`, or connection strings. `redactDmlSql` is applied inside `serializeManifest` / `manifestToMarkdown` to `objectType === 'data'` items only. The in-memory manifest keeps original SQL because the renderer already owns the real DML for the data panel; the downloaded artifacts are redacted.
@@ -149,7 +149,7 @@ if (outcome.status === 'canceled') return;
 
 **UI 与文件命名分离**：
 
-- 按钮：`导出审查报告`（manifest）与 `运行 Preflight`（preflight）是两个独立按钮，不联动；
+- 按钮：任务卡「审查」（manifest 预览 → 导出）与「Preflight」（preflight）是两个独立操作，不联动；
 - 文件前缀：`sqldiff-review-*.json` / `sqldiff-review-*.md` 与 `sqldiff-preflight-*.json` / `sqldiff-preflight-*.md`；
 - 两份文件都通过 `saveTextFiles`（`kind: 'bundle'`）在**一次**目录选择中写盘，成功 toast 上报真实路径。
 

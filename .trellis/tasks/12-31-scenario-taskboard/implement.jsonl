@@ -1,0 +1,8 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "Renderer 入口/预开发检查清单；场景任务板重构需遵守 renderer 边界与验证要求"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件结构、props、渲染/样式与无障碍基线；新增 ScenarioModal/ScenarioTaskBoard/ReviewPreviewModal 并移除 DiffTable/SqlPreview"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "Zustand 与 renderer-local 状态划分、持久化边界、过滤/复制一致性与 Preflight 状态规则"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "严格 TypeScript 与 CompareResult/result source 契约；场景驱动请求与按卡结果组合需保持契约"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "typecheck/lint/test/build 与 E2E 质量门禁；新的任务板交互与导出/审查链路验证"}
+{"file": ".trellis/spec/backend/manifest-export.md", "reason": "审查报告 manifest 契约；按卡审查预览/导出必须复用且不改变 schema 与脱敏规则"}
+{"file": ".trellis/spec/backend/preflight.md", "reason": "Preflight 门禁、表级 DDL 限制与报告导出契约；按卡运行/导出需保持契约"}
+{"file": ".trellis/spec/backend/e2e-harness.md", "reason": "E2E 导出链路与选择器约定；旧 export-ui spec 需随新任务板 UI 更新"}
