@@ -513,7 +513,9 @@ button.data-status-row:disabled { opacity: 0.45; cursor: not-allowed; }
 .task-drop-alert { margin-bottom: 0; }
 .task-sql-view { flex: 1 1 0; min-height: 120px; max-height: none; overflow-y: auto; overflow-x: hidden; margin-bottom: 0; }
 .task-risk-box { max-height: 130px; overflow-y: auto; }
-.task-card-actions { flex: none; display: flex; gap: 6px; flex-wrap: wrap; }
+.task-card-actions { flex: none; display: flex; gap: 4px; flex-wrap: nowrap; }
+.task-card-actions .btn { flex: 0 0 auto; padding: 5px 8px; gap: 4px; font-size: 11px; line-height: 1.2; white-space: nowrap; }
+.task-card-actions .btn svg { width: 12px; height: 12px; flex: none; }
 .risk-btn { border-color: var(--border-muted); }
 .risk-btn.risk-high { border-color: var(--danger-border); }
 .risk-btn.risk-med { border-color: var(--warning-border); }

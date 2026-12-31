@@ -1775,12 +1775,12 @@ function TaskCard({
         `共 ${items.length} 条 SQL（约 ${kb} KB），超出剪贴板承载上限。\n是否改为导出 .sql？`,
       );
       if (goExport) await handleExport();
-      else onToast('内容过大，请使用「导出 .sql」');
+      else onToast('内容过大，请使用「导出」');
       return;
     }
     if (!confirmDrop()) return;
     const ok = await copyText(fullText);
-    onToast(ok ? `已复制全部 ${items.length} 条` : '复制失败，请改用「导出 .sql」');
+    onToast(ok ? `已复制全部 ${items.length} 条` : '复制失败，请改用「导出」');
   };
 
   const handleSqlScroll = (e: React.UIEvent<HTMLPreElement>): void => {
@@ -1872,7 +1872,7 @@ function TaskCard({
           title="导出该任务卡全部 SQL 为 .sql"
         >
           <Download size={13} aria-hidden="true" />
-          导出 .sql
+          导出
         </button>
         <button
           className="btn btn-sm"
