@@ -8,6 +8,7 @@
 
 | 日期 | 任务 | 一句话 |
 |---|---|---|
+| 2026-12-31 | [theme-statusbar](./daily/2026-12-31_theme-statusbar.md) | 父任务集成：双主题/强调色 + 顶部栏与设置抽屉 + Gist 配置同步 + 更新管理 4 子任务全部落地并入路线图（`docs/roadmap.md`）；clean worktree 1186 项全绿 + 集成无头冒烟 + 逐条验收；修复 store-sync 假时钟偶发失败 |
 | 2026-12-31 | [update-management](./daily/2026-12-31_update-management.md) | 检查更新与更新管理：版本/Release/资产/下载白名单纯逻辑、update-manager 模式分流（electron-updater / 未签名 mac 下载 dmg 降级）、api.update IPC、更新弹窗与设置页、electron-updater 依赖 + publish/artifactName + Release workflow；1195 项全绿 + 本地打包核验 |
 | 2026-12-31 | [config-sync-gist](./daily/2026-12-31_config-sync-gist.md) | GitHub Gist 私有配置同步：同步文档 schema/按 updatedAt 合并/tombstone、加密配置存储、PBKDF2+AES-GCM 秘密加密、Gist 客户端与 sync-manager、api.sync IPC、自动防抖同步与设置面板；新增 101 项单测 + 并修 4 处同步边界，1115 项全绿 |
 | 2026-12-31 | [topbar-settings-drawer](./daily/2026-12-31_topbar-settings-drawer.md) | 顶部栏重构（左 分组/新增/导入▾/导出▾；右 检查更新/主题菜单/GitHub/Preflight 历史/设置）+ 节点库去重；右侧设置滑出层 5 分类（主题/配色/关于可用，同步/更新占位）；app.openExternal 白名单 IPC 加固；1013 项全绿 + 87 项无头 smoke |
