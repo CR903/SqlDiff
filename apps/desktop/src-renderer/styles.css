@@ -789,6 +789,12 @@ button.data-status-row:disabled { opacity: 0.45; cursor: not-allowed; }
 .update-progress { margin-top: 2px; }
 .update-dialog { width: 580px; }
 .update-check-state { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-input); color: var(--text-secondary); font-size: 13px; }
+.download-mirror-picker { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.download-mirror-select { margin-top: 0; width: 100%; }
+.download-mirror-custom { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.download-mirror-custom .form-input { flex: 1; min-width: 0; }
+.download-mirror-custom .btn { flex: none; white-space: nowrap; }
+.update-mirror-field { margin-bottom: 12px; }
 
 /* 顶部栏检查更新：自动检测到新版时高亮角标脉冲；减弱动效偏好下禁用 */
 @media (prefers-reduced-motion: reduce) {

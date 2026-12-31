@@ -15,11 +15,15 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  DOWNLOAD_MIRROR_AUTO,
+  DOWNLOAD_MIRROR_DIRECT,
   RELEASE_API_URL,
   RELEASE_PAGE_URL,
   buildDownloadCandidates,
   isAllowedDownloadUrl,
   isNewerVersion,
+  normalizeDownloadMirror,
+  normalizeMirrorPrefix,
   normalizeVersion,
   parseAssetSha256,
   parseGithubRelease,
@@ -67,11 +71,14 @@ export interface UpdateState {
 export interface UpdatePrefs {
   autoCheck: boolean;
   ignoredVersion: string | null;
+  /** 下载镜像配置：`auto`（预设镜像优先+直连回退）/ `direct`（仅官方直连）/ 自定义镜像前缀（https://…/）。 */
+  downloadMirror: string;
 }
 
 export interface UpdatePrefsPatch {
   autoCheck?: boolean;
   ignoredVersion?: string | null;
+  downloadMirror?: string;
 }
 
 export interface UpdateSnapshot {
@@ -252,6 +259,7 @@ interface StoredPrefsFile {
   autoCheck: boolean;
   ignoredVersion: string | null;
   lastCheckedAt: string | null;
+  downloadMirror: string;
 }
 
 export class UpdateManager {
@@ -301,7 +309,11 @@ export class UpdateManager {
       isMacSigned,
     });
     const stored = this.loadStored();
-    this.prefs = { autoCheck: stored.autoCheck, ignoredVersion: stored.ignoredVersion };
+    this.prefs = {
+      autoCheck: stored.autoCheck,
+      ignoredVersion: stored.ignoredVersion,
+      downloadMirror: stored.downloadMirror,
+    };
     this.lastCheckedAt = stored.lastCheckedAt;
     this.state = {
       phase: 'idle',
@@ -326,6 +338,7 @@ export class UpdateManager {
       autoCheck: true,
       ignoredVersion: null,
       lastCheckedAt: null,
+      downloadMirror: DOWNLOAD_MIRROR_AUTO,
     };
     try {
       const text = fs.readFileSync(this.prefsPath(), 'utf8');
@@ -344,7 +357,11 @@ export class UpdateManager {
         typeof parsed.lastCheckedAt === 'string' && parsed.lastCheckedAt.trim() !== ''
           ? parsed.lastCheckedAt
           : null;
-      return { version: 1, autoCheck, ignoredVersion, lastCheckedAt };
+      const downloadMirror =
+        typeof parsed.downloadMirror === 'string'
+          ? normalizeDownloadMirror(parsed.downloadMirror)
+          : DOWNLOAD_MIRROR_AUTO;
+      return { version: 1, autoCheck, ignoredVersion, lastCheckedAt, downloadMirror };
     } catch {
       return fallback;
     }
@@ -356,6 +373,7 @@ export class UpdateManager {
       autoCheck: this.prefs.autoCheck,
       ignoredVersion: this.prefs.ignoredVersion,
       lastCheckedAt: this.lastCheckedAt,
+      downloadMirror: this.prefs.downloadMirror,
     };
     try {
       fs.mkdirSync(this.deps.userDataDir, { recursive: true });
@@ -389,9 +407,24 @@ export class UpdateManager {
       }
     }
 
+    let mirrorChanged = false;
+    if (Object.prototype.hasOwnProperty.call(p, 'downloadMirror') && p.downloadMirror !== undefined) {
+      const rawMirror = p.downloadMirror;
+      if (rawMirror === DOWNLOAD_MIRROR_AUTO || rawMirror === DOWNLOAD_MIRROR_DIRECT) {
+        next.downloadMirror = rawMirror;
+      } else {
+        const prefix = normalizeMirrorPrefix(rawMirror);
+        if (!prefix) {
+          throw new Error('update: downloadMirror 须为 auto / direct 或合法的 https 镜像前缀');
+        }
+        next.downloadMirror = prefix;
+      }
+      mirrorChanged = next.downloadMirror !== this.prefs.downloadMirror;
+    }
+
     const autoCheckChanged = next.autoCheck !== this.prefs.autoCheck;
     const ignoredChanged = next.ignoredVersion !== this.prefs.ignoredVersion;
-    if (!autoCheckChanged && !ignoredChanged) return { ...this.prefs };
+    if (!autoCheckChanged && !ignoredChanged && !mirrorChanged) return { ...this.prefs };
 
     this.prefs = next;
     this.persistPrefs();
@@ -794,7 +827,7 @@ export class UpdateManager {
       });
       return;
     }
-    const candidates = buildDownloadCandidates(asset);
+    const candidates = buildDownloadCandidates(asset, this.prefs.downloadMirror);
     if (candidates.length === 0) {
       this.setState({
         phase: 'error',

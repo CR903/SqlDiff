@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { RELEASE_PAGE_URL } from '../../src-core/release';
+import { RELEASE_PAGE_URL, UPDATE_MIRROR_PREFIXES } from '../../src-core/release';
 import {
   UPDATE_CHECK_INTERVAL_MS,
   UPDATE_PREFS_FILE,
@@ -531,7 +531,7 @@ describe('update prefs', () => {
   it('persists and validates autoCheck + ignoredVersion', () => {
     const h = downloadHarness({ autoCheck: false });
     const prefs = h.manager.setPrefs({ autoCheck: true, ignoredVersion: 'v0.2.0' });
-    expect(prefs).toEqual({ autoCheck: true, ignoredVersion: '0.2.0' });
+    expect(prefs).toEqual({ autoCheck: true, ignoredVersion: '0.2.0', downloadMirror: 'auto' });
     const file = JSON.parse(
       fs.readFileSync(path.join(h.userDataDir, UPDATE_PREFS_FILE), 'utf8'),
     ) as Record<string, unknown>;
@@ -542,7 +542,7 @@ describe('update prefs', () => {
     expect(() =>
       h.manager.setPrefs({ ignoredVersion: 12 as unknown as string }),
     ).toThrow(/ignoredVersion/);
-    expect(prefs).toEqual({ autoCheck: true, ignoredVersion: '0.2.0' });
+    expect(prefs).toEqual({ autoCheck: true, ignoredVersion: '0.2.0', downloadMirror: 'auto' });
   });
 
   it('reloads stored prefs and returns lastCheckedAt into the initial state', () => {
@@ -558,7 +558,7 @@ describe('update prefs', () => {
     );
     const h = makeHarness({ userDataDir, isPackaged: false, checkTimeoutMs: undefined });
     const snap = h.manager.getSnapshot();
-    expect(snap.prefs).toEqual({ autoCheck: false, ignoredVersion: '0.3.0' });
+    expect(snap.prefs).toEqual({ autoCheck: false, ignoredVersion: '0.3.0', downloadMirror: 'auto' });
     expect(snap.state.checkedAt).toBe('2026-12-01T00:00:00.000Z');
     expect(h.timers.active()).toHaveLength(0);
   });
@@ -568,7 +568,7 @@ describe('update prefs', () => {
     fs.writeFileSync(path.join(corruptDir, UPDATE_PREFS_FILE), '{not-json');
     const corrupt = makeHarness({ userDataDir: corruptDir, isPackaged: false });
     // autoCheck 默认开启，因此会注册两个定时器
-    expect(corrupt.manager.getSnapshot().prefs).toEqual({ autoCheck: true, ignoredVersion: null });
+    expect(corrupt.manager.getSnapshot().prefs).toEqual({ autoCheck: true, ignoredVersion: null, downloadMirror: 'auto' });
     expect(corrupt.timers.active()).toHaveLength(2);
 
     const badVersionDir = makeTmpDir('sqldiff-update-badver-');
@@ -580,8 +580,50 @@ describe('update prefs', () => {
     expect(badVersion.manager.getSnapshot().prefs).toEqual({
       autoCheck: false,
       ignoredVersion: null,
+      downloadMirror: 'auto',
     });
     expect(badVersion.manager.getSnapshot().state.checkedAt).toBeUndefined();
+  });
+
+  it('persists and validates downloadMirror preference (auto / direct / custom prefix)', () => {
+    const h = downloadHarness({ autoCheck: false });
+    expect(h.manager.getSnapshot().prefs.downloadMirror).toBe('auto');
+
+    expect(h.manager.setPrefs({ downloadMirror: 'direct' }).downloadMirror).toBe('direct');
+    expect(h.manager.setPrefs({ downloadMirror: 'https://Mirror.Example/gh' }).downloadMirror).toBe(
+      'https://mirror.example/gh/',
+    );
+    const file = JSON.parse(
+      fs.readFileSync(path.join(h.userDataDir, UPDATE_PREFS_FILE), 'utf8'),
+    ) as Record<string, unknown>;
+    expect(file.downloadMirror).toBe('https://mirror.example/gh/');
+
+    expect(h.manager.setPrefs({ downloadMirror: 'auto' }).downloadMirror).toBe('auto');
+    expect(() => h.manager.setPrefs({ downloadMirror: 'http://insecure.example/' })).toThrow(
+      /downloadMirror/,
+    );
+    expect(() => h.manager.setPrefs({ downloadMirror: 'not a url' })).toThrow(/downloadMirror/);
+    expect(() => h.manager.setPrefs({ downloadMirror: 'https://user:pass@mirror.example/' })).toThrow(
+      /downloadMirror/,
+    );
+
+    // 旧配置文件无 downloadMirror → 默认 auto；非法存储值也回退 auto
+    const legacyDir = makeTmpDir('sqldiff-update-legacy-');
+    fs.writeFileSync(
+      path.join(legacyDir, UPDATE_PREFS_FILE),
+      JSON.stringify({ version: 1, autoCheck: false, ignoredVersion: null, lastCheckedAt: null }),
+    );
+    expect(makeHarness({ userDataDir: legacyDir, isPackaged: false }).manager.getSnapshot().prefs.downloadMirror).toBe(
+      'auto',
+    );
+    const badMirrorDir = makeTmpDir('sqldiff-update-badmirror-');
+    fs.writeFileSync(
+      path.join(badMirrorDir, UPDATE_PREFS_FILE),
+      JSON.stringify({ version: 1, autoCheck: false, ignoredVersion: null, downloadMirror: 'ftp://bad' }),
+    );
+    expect(makeHarness({ userDataDir: badMirrorDir, isPackaged: false }).manager.getSnapshot().prefs.downloadMirror).toBe(
+      'auto',
+    );
   });
 
   it('emits state changes on pref updates', () => {
@@ -1054,8 +1096,8 @@ describe('download acceleration with sha256 verification', () => {
   const DIGEST = `sha256:${createHash('sha256').update(CONTENT).digest('hex')}`;
   const DIRECT_URL =
     'https://github.com/CR903/SqlDiff/releases/download/v0.2.0/SqlDiff-0.2.0-arm64.dmg';
-  const MIRROR_URL = `https://gh-proxy.org/${DIRECT_URL}`;
-  const MIRROR2_URL = `https://gh-proxy.com/${DIRECT_URL}`;
+  const AUTO_MIRROR_URLS = UPDATE_MIRROR_PREFIXES.map((prefix) => `${prefix}${DIRECT_URL}`);
+  const MIRROR_URL = AUTO_MIRROR_URLS[0];
 
   function releaseWithDigest(digest = DIGEST): Record<string, unknown> {
     return releaseJson({
@@ -1099,7 +1141,7 @@ describe('download acceleration with sha256 verification', () => {
     await h.manager.check({ manual: true });
     const snap = await h.manager.download();
     expect(snap.state.phase).toBe('downloaded');
-    expect(assetCalls).toEqual([MIRROR_URL, MIRROR2_URL, DIRECT_URL]);
+    expect(assetCalls).toEqual([...AUTO_MIRROR_URLS, DIRECT_URL]);
     expect(fs.readFileSync(snap.state.downloadedPath as string, 'utf8')).toBe(CONTENT);
   });
 
@@ -1116,7 +1158,7 @@ describe('download acceleration with sha256 verification', () => {
     await h.manager.check({ manual: true });
     const snap = await h.manager.download();
     expect(snap.state.phase).toBe('downloaded');
-    expect(assetCalls).toEqual([MIRROR_URL, MIRROR2_URL, DIRECT_URL]);
+    expect(assetCalls).toEqual([...AUTO_MIRROR_URLS, DIRECT_URL]);
     expect(fs.readFileSync(snap.state.downloadedPath as string, 'utf8')).toBe(CONTENT);
     expect(fs.existsSync(`${snap.state.downloadedPath}.part`)).toBe(false);
   });
@@ -1132,6 +1174,40 @@ describe('download acceleration with sha256 verification', () => {
     expect(snap.state.phase).toBe('error');
     expect(snap.state.error ?? '').toContain('校验失败');
     expect(fs.readdirSync(h.downloadsDir)).toHaveLength(0);
+  });
+
+  it('honors downloadMirror=direct and skips mirrors even with a digest', async () => {
+    const assetCalls: string[] = [];
+    const fetchFn = makeFetch((url) => {
+      if (url.includes('api.github.com')) return jsonResponse(releaseWithDigest());
+      assetCalls.push(url);
+      return streamResponse(['AAAA', 'BBBB', 'CCCC'], { contentLength: 12 });
+    }).fetchFn;
+    const h = downloadHarness({ fetchFn, autoCheck: false });
+    h.manager.setPrefs({ downloadMirror: 'direct' });
+    await h.manager.check({ manual: true });
+    const snap = await h.manager.download();
+    expect(snap.state.phase).toBe('downloaded');
+    expect(assetCalls).toEqual([DIRECT_URL]);
+  });
+
+  it('uses a configured preset/custom mirror first, then falls back to direct', async () => {
+    const customPrefix = 'https://mirror.example/gh/';
+    const customUrl = `${customPrefix}${DIRECT_URL}`;
+    const assetCalls: string[] = [];
+    const fetchFn = makeFetch((url) => {
+      if (url.includes('api.github.com')) return jsonResponse(releaseWithDigest());
+      assetCalls.push(url);
+      if (url === customUrl) return streamResponse([], { status: 500 });
+      if (url === DIRECT_URL) return streamResponse(['AAAA', 'BBBB', 'CCCC'], { contentLength: 12 });
+      return streamResponse([], { status: 500 });
+    }).fetchFn;
+    const h = downloadHarness({ fetchFn, autoCheck: false });
+    h.manager.setPrefs({ downloadMirror: customPrefix });
+    await h.manager.check({ manual: true });
+    const snap = await h.manager.download();
+    expect(snap.state.phase).toBe('downloaded');
+    expect(assetCalls).toEqual([customUrl, DIRECT_URL]);
   });
 
   it('uses only the direct URL when the Release asset has no digest', async () => {

@@ -5,7 +5,7 @@
 // - 更新日志始终作为纯文本渲染（<pre>），不渲染 HTML；
 // - 偏好仅展示/修改，不读写 localStorage（主进程 update-settings.json）。
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Download,
   ExternalLink,
@@ -14,8 +14,16 @@ import {
   X,
 } from 'lucide-react';
 import type { SqlDiffApi } from '../src-main/preload';
+import {
+  DOWNLOAD_MIRROR_AUTO,
+  DOWNLOAD_MIRROR_DIRECT,
+  UPDATE_MIRROR_PRESETS,
+  normalizeDownloadMirror,
+  normalizeMirrorPrefix,
+} from '../src-core/release';
 import { useDesktopStore } from './store';
 import {
+  describeDownloadMirror,
   formatCheckedAt,
   formatPublishedAt,
   formatUpdateProgress,
@@ -36,6 +44,111 @@ function updateApiAvailable(): boolean {
   } catch {
     return false;
   }
+}
+
+function DownloadMirrorPicker({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  disabled?: boolean;
+  onChange: (value: string) => void | Promise<void>;
+}): JSX.Element {
+  const normalized = normalizeDownloadMirror(value);
+  const presetMatch = UPDATE_MIRROR_PRESETS.some((p) => p.prefix === normalized);
+  const isCustom =
+    normalized !== DOWNLOAD_MIRROR_AUTO && normalized !== DOWNLOAD_MIRROR_DIRECT && !presetMatch;
+  const [customOpen, setCustomOpen] = useState(false);
+  const [draft, setDraft] = useState(isCustom ? normalized : '');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const next = normalizeDownloadMirror(value);
+    const nextPreset = UPDATE_MIRROR_PRESETS.some((p) => p.prefix === next);
+    const nextCustom =
+      next !== DOWNLOAD_MIRROR_AUTO && next !== DOWNLOAD_MIRROR_DIRECT && !nextPreset;
+    if (nextCustom) setDraft(next);
+    // 已保存的值变化后收起自定义编辑行；下拉框直接显示「自定义：<prefix>」选中项。
+    setCustomOpen(false);
+  }, [value]);
+
+  const handleSelect = (raw: string): void => {
+    if (raw === '__custom__') {
+      setCustomOpen(true);
+      setDraft(isCustom ? normalized : '');
+      setError('');
+      return;
+    }
+    setCustomOpen(false);
+    setError('');
+    void onChange(raw);
+  };
+
+  const saveCustom = (): void => {
+    const prefix = normalizeMirrorPrefix(draft);
+    if (!prefix) {
+      setError('请输入合法的镜像前缀：以 https:// 开头、不含空白/查询串，例如 https://your-mirror.example/');
+      return;
+    }
+    setError('');
+    setDraft(prefix);
+    void onChange(prefix);
+  };
+
+  const cancelCustom = (): void => {
+    setCustomOpen(false);
+    setError('');
+    setDraft(isCustom ? normalized : '');
+  };
+
+  return (
+    <div className="download-mirror-picker">
+      <select
+        className="slot-select download-mirror-select"
+        aria-label="下载镜像"
+        value={customOpen ? '__custom__' : normalized}
+        disabled={disabled}
+        onChange={(e) => handleSelect(e.target.value)}
+      >
+        <option value={DOWNLOAD_MIRROR_AUTO}>自动（镜像优先 + 官方直连回退）</option>
+        <option value={DOWNLOAD_MIRROR_DIRECT}>官方直连（GitHub）</option>
+        {UPDATE_MIRROR_PRESETS.map((p) => (
+          <option key={p.id} value={p.prefix}>
+            {p.label}
+          </option>
+        ))}
+        {isCustom && !customOpen && <option value={normalized}>自定义：{normalized}</option>}
+        <option value="__custom__">自定义镜像地址…</option>
+      </select>
+      {customOpen && (
+        <div className="download-mirror-custom">
+          <input
+            className="form-input"
+            aria-label="自定义镜像前缀"
+            placeholder="https://your-mirror.example/"
+            value={draft}
+            disabled={disabled}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') saveCustom();
+            }}
+          />
+          <button type="button" className="btn btn-sm" disabled={disabled} onClick={saveCustom}>
+            使用该镜像
+          </button>
+          <button type="button" className="btn btn-sm" disabled={disabled} onClick={cancelCustom}>
+            取消
+          </button>
+        </div>
+      )}
+      {error && (
+        <span className="settings-inline-err" role="alert">
+          {error}
+        </span>
+      )}
+    </div>
+  );
 }
 
 function UpdateProgressBar({
@@ -174,6 +287,18 @@ export function UpdateSettingsPanel(): JSX.Element {
             </span>
           </span>
         </label>
+      </div>
+
+      <div className="settings-field">
+        <span className="settings-field-title">下载镜像</span>
+        <DownloadMirrorPicker
+          value={prefs?.downloadMirror ?? DOWNLOAD_MIRROR_AUTO}
+          disabled={!snapshot}
+          onChange={(v) => void setUpdatePrefs({ downloadMirror: v })}
+        />
+        <p className="settings-desc">
+          当前：{describeDownloadMirror(prefs?.downloadMirror)}。仅对带 SHA-256 摘要的安装包启用镜像校验；镜像失败或校验不匹配自动回退官方直连，无摘要时强制直连。自定义镜像按「前缀 + 原始 GitHub 下载地址」拼接。
+        </p>
       </div>
 
       <div className="settings-field">
@@ -375,6 +500,17 @@ export function UpdateDialog({ onClose }: { onClose: () => void }): JSX.Element 
 
         {showReleaseInfo && info && (
           <>
+            <div className="settings-field update-mirror-field">
+              <span className="settings-field-title">下载源</span>
+              <DownloadMirrorPicker
+                value={prefs?.downloadMirror ?? DOWNLOAD_MIRROR_AUTO}
+                disabled={busy}
+                onChange={(v) => void setUpdatePrefs({ downloadMirror: v })}
+              />
+              <span className="settings-desc">
+                当前：{describeDownloadMirror(prefs?.downloadMirror)}（下载前可自由切换镜像/自定义地址）
+              </span>
+            </div>
             <div className="update-notes-block">
               <div className="settings-field-title">更新日志</div>
               {info.notes.trim() ? (

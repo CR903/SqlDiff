@@ -7,6 +7,21 @@ import type {
   UpdateProgress,
   UpdateState,
 } from '../src-main/preload';
+import {
+  DOWNLOAD_MIRROR_AUTO,
+  DOWNLOAD_MIRROR_DIRECT,
+  UPDATE_MIRROR_PRESETS,
+  normalizeDownloadMirror,
+} from '../src-core/release';
+
+/** 下载镜像配置的展示文案（auto / direct / 预设 / 自定义前缀）。 */
+export function describeDownloadMirror(raw: unknown): string {
+  const config = normalizeDownloadMirror(raw);
+  if (config === DOWNLOAD_MIRROR_AUTO) return '自动（镜像优先 + 官方直连回退）';
+  if (config === DOWNLOAD_MIRROR_DIRECT) return '官方直连（GitHub）';
+  const preset = UPDATE_MIRROR_PRESETS.find((p) => p.prefix === config);
+  return preset ? preset.label : `自定义（${config}）`;
+}
 
 export type UpdateActionKind = 'download' | 'install' | 'open-release' | 'none';
 

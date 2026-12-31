@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { UpdateState } from '../../src-main/preload';
 import {
+  describeDownloadMirror,
   formatBytes,
   formatCheckedAt,
   formatPublishedAt,
@@ -83,7 +84,7 @@ describe('updateStatusText', () => {
           phase: 'not-available',
           info: { version: '0.2.0', tagName: 'v0.2.0', notes: '', htmlUrl: 'https://github.com/x', assets: [] },
         }),
-        { autoCheck: true, ignoredVersion: '0.2.0' },
+        { autoCheck: true, ignoredVersion: '0.2.0', downloadMirror: 'auto' },
       ),
     ).toBe('已忽略版本 v0.2.0');
     expect(
@@ -185,5 +186,19 @@ describe('topbar update button highlight helpers', () => {
       '发现新版本 v0.2.0，点击查看',
     );
     expect(updateButtonTitle({ busy: false, hasUpdate: true })).toBe('发现新版本，点击查看');
+  });
+});
+
+
+describe('describeDownloadMirror', () => {
+  it('describes auto / direct / preset / custom mirror settings', () => {
+    expect(describeDownloadMirror('auto')).toContain('自动');
+    expect(describeDownloadMirror('direct')).toContain('官方直连');
+    expect(describeDownloadMirror('https://gh-proxy.org/')).toContain('gh-proxy.org');
+    expect(describeDownloadMirror('https://my-mirror.example/gh/')).toContain(
+      '自定义（https://my-mirror.example/gh/）',
+    );
+    expect(describeDownloadMirror('bad')).toContain('自动');
+    expect(describeDownloadMirror(undefined)).toContain('自动');
   });
 });

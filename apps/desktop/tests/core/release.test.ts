@@ -5,8 +5,13 @@ import {
   RELEASE_API_URL,
   RELEASE_PAGE_URL,
   ReleaseParseError,
+  DOWNLOAD_MIRROR_AUTO,
+  DOWNLOAD_MIRROR_DIRECT,
+  UPDATE_MIRROR_PRESETS,
   UPDATE_MIRROR_PREFIXES,
   buildDownloadCandidates,
+  normalizeDownloadMirror,
+  normalizeMirrorPrefix,
   isAllowedDownloadUrl,
   isNewerVersion,
   normalizeVersion,
@@ -279,5 +284,64 @@ describe('asset digest + accelerated download candidates', () => {
     expect(
       buildDownloadCandidates({ browser_download_url: 'https://evil.example/a.dmg', digest: `sha256:${SHA}` }),
     ).toEqual([]);
+  });
+});
+
+
+describe('download mirror configuration', () => {
+  const DIRECT = 'https://github.com/CR903/SqlDiff/releases/download/v0.2.0/SqlDiff-0.2.0-arm64.dmg';
+  const SHA = 'c'.repeat(64);
+
+  it('presets cover several mirrors with https prefixes', () => {
+    expect(UPDATE_MIRROR_PRESETS.length).toBeGreaterThanOrEqual(2);
+    for (const preset of UPDATE_MIRROR_PRESETS) {
+      expect(preset.id).toBeTruthy();
+      expect(preset.label).toBeTruthy();
+      expect(normalizeMirrorPrefix(preset.prefix)).toBe(preset.prefix);
+    }
+  });
+
+  it('normalizeMirrorPrefix validates and normalizes https mirror prefixes', () => {
+    expect(normalizeMirrorPrefix('https://mirror.example')).toBe('https://mirror.example/');
+    expect(normalizeMirrorPrefix('https://mirror.example/gh')).toBe('https://mirror.example/gh/');
+    expect(normalizeMirrorPrefix('  https://Mirror.Example/gh/  ')).toBe('https://mirror.example/gh/');
+    expect(normalizeMirrorPrefix('http://mirror.example/')).toBeNull();
+    expect(normalizeMirrorPrefix('https://user:pass@mirror.example/')).toBeNull();
+    expect(normalizeMirrorPrefix('https://mirror.example/?a=1')).toBeNull();
+    expect(normalizeMirrorPrefix('https://mirror.example/#x')).toBeNull();
+    expect(normalizeMirrorPrefix('https://mirror.example/a b/')).toBeNull();
+    expect(normalizeMirrorPrefix('not a url')).toBeNull();
+    expect(normalizeMirrorPrefix('')).toBeNull();
+    expect(normalizeMirrorPrefix(null)).toBeNull();
+  });
+
+  it('normalizeDownloadMirror accepts auto/direct/prefix and falls back to auto', () => {
+    expect(normalizeDownloadMirror('auto')).toBe(DOWNLOAD_MIRROR_AUTO);
+    expect(normalizeDownloadMirror(' direct ')).toBe(DOWNLOAD_MIRROR_DIRECT);
+    expect(normalizeDownloadMirror('https://mirror.example/gh')).toBe('https://mirror.example/gh/');
+    expect(normalizeDownloadMirror('ftp://bad')).toBe(DOWNLOAD_MIRROR_AUTO);
+    expect(normalizeDownloadMirror(undefined)).toBe(DOWNLOAD_MIRROR_AUTO);
+  });
+
+  it('buildDownloadCandidates respects direct / preset / custom configs (with digest only)', () => {
+    const asset = { browser_download_url: DIRECT, digest: `sha256:${SHA}` };
+    expect(buildDownloadCandidates(asset, 'direct')).toEqual([DIRECT]);
+    expect(buildDownloadCandidates(asset, UPDATE_MIRROR_PRESETS[1].prefix)).toEqual([
+      `${UPDATE_MIRROR_PRESETS[1].prefix}${DIRECT}`,
+      DIRECT,
+    ]);
+    expect(buildDownloadCandidates(asset, 'https://my-mirror.example/gh')).toEqual([
+      `https://my-mirror.example/gh/${DIRECT}`,
+      DIRECT,
+    ]);
+    // 无摘要时即使选择镜像也只允许直连
+    expect(
+      buildDownloadCandidates({ browser_download_url: DIRECT }, 'https://my-mirror.example/gh/'),
+    ).toEqual([DIRECT]);
+    // 非法配置回退 auto 行为
+    expect(buildDownloadCandidates(asset, 'ftp://bad')).toEqual([
+      ...UPDATE_MIRROR_PREFIXES.map((prefix) => `${prefix}${DIRECT}`),
+      DIRECT,
+    ]);
   });
 });

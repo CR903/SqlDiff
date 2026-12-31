@@ -26,11 +26,56 @@ export interface ReleaseAsset {
   digest?: string;
 }
 
-/** 下载加速镜像前缀（仅当 GitHub API 提供 sha256 摘要时才启用，并在下载完成后校验）。 */
-export const UPDATE_MIRROR_PREFIXES: ReadonlyArray<string> = [
-  'https://gh-proxy.org/',
-  'https://gh-proxy.com/',
+export interface UpdateMirrorPreset {
+  id: string;
+  label: string;
+  /** 镜像前缀：下载地址 = prefix + 原始 GitHub 下载地址（仅 HTTPS，拼接后仍需 SHA-256 校验）。 */
+  prefix: string;
+}
+
+/** 内置下载加速镜像（可在设置/更新弹窗中切换；失败或不匹配会自动回退官方直连）。 */
+export const UPDATE_MIRROR_PRESETS: ReadonlyArray<UpdateMirrorPreset> = [
+  { id: 'gh-proxy-org', label: 'gh-proxy.org（推荐）', prefix: 'https://gh-proxy.org/' },
+  { id: 'gh-proxy-com', label: 'gh-proxy.com', prefix: 'https://gh-proxy.com/' },
+  { id: 'ghproxy-cfd', label: 'ghproxy.cfd', prefix: 'https://ghproxy.cfd/' },
 ];
+
+/** 预设镜像前缀列表（顺序即自动模式的尝试顺序）。 */
+export const UPDATE_MIRROR_PREFIXES: ReadonlyArray<string> = UPDATE_MIRROR_PRESETS.map(
+  (preset) => preset.prefix,
+);
+
+export const DOWNLOAD_MIRROR_AUTO = 'auto';
+export const DOWNLOAD_MIRROR_DIRECT = 'direct';
+
+/** 规范化镜像前缀：仅允许 https、无凭据/查询串/锚点、无空白、自动补齐结尾 `/`；非法返回 null。 */
+export function normalizeMirrorPrefix(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed) || trimmed.length > 200) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.username !== '' || url.password !== '') return null;
+  if (url.search !== '' || url.hash !== '') return null;
+  if (!url.hostname) return null;
+  let pathname = url.pathname || '/';
+  if (!pathname.endsWith('/')) pathname += '/';
+  return `${url.origin}${pathname}`;
+}
+
+/** 归一化下载镜像配置：合法值 `auto` / `direct` / 规范化前缀；其它非法输入回退 `auto`。 */
+export function normalizeDownloadMirror(raw: unknown): string {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed === DOWNLOAD_MIRROR_AUTO) return DOWNLOAD_MIRROR_AUTO;
+    if (trimmed === DOWNLOAD_MIRROR_DIRECT) return DOWNLOAD_MIRROR_DIRECT;
+  }
+  return normalizeMirrorPrefix(raw) ?? DOWNLOAD_MIRROR_AUTO;
+}
 
 /** 解析 GitHub Release asset digest 中的 sha256（返回小写 64 位 hex；非 sha256/非法返回 null）。 */
 export function parseAssetSha256(digest: unknown): string | null {
@@ -42,16 +87,26 @@ export function parseAssetSha256(digest: unknown): string | null {
 /**
  * 构造下载候选 URL（按顺序尝试）：
  * - 原始地址必须通过 GitHub 域名白名单；
- * - 仅当资产带合法 sha256 摘要时，先尝试镜像加速地址，最后回退官方直连（校验失败会丢弃并继续下一个候选）；
+ * - 仅当资产带合法 sha256 摘要时才允许镜像：`auto` 按预设顺序尝试全部镜像后回退直连；
+ *   指定前缀（预设/自定义）则只尝试该镜像 + 直连；`direct` 只走官方直连；
  * - 没有摘要时只允许官方直连，防止未校验的第三方内容被安装。
  */
 export function buildDownloadCandidates(
   asset: Pick<ReleaseAsset, 'browser_download_url' | 'digest'>,
+  mirrorConfig: unknown = DOWNLOAD_MIRROR_AUTO,
 ): string[] {
   const direct = asset.browser_download_url;
   if (!isAllowedDownloadUrl(direct)) return [];
   if (!parseAssetSha256(asset.digest)) return [direct];
-  return [...UPDATE_MIRROR_PREFIXES.map((prefix) => `${prefix}${direct}`), direct];
+  const config = normalizeDownloadMirror(mirrorConfig);
+  if (config === DOWNLOAD_MIRROR_DIRECT) return [direct];
+  const prefixes = config === DOWNLOAD_MIRROR_AUTO ? UPDATE_MIRROR_PREFIXES : [config];
+  const candidates: string[] = [];
+  for (const prefix of prefixes) {
+    const url = `${prefix}${direct}`;
+    if (!candidates.includes(url)) candidates.push(url);
+  }
+  return [...candidates, direct];
 }
 
 export interface ReleaseInfo {

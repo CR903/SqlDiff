@@ -40,7 +40,7 @@ function snapshot(over: Partial<UpdateSnapshot> = {}): UpdateSnapshot {
       mode: 'download',
       currentVersion: '0.1.1',
     },
-    prefs: { autoCheck: true, ignoredVersion: null },
+    prefs: { autoCheck: true, ignoredVersion: null, downloadMirror: 'auto' },
     platform: 'darwin',
     mode: 'download',
     ...over,
@@ -97,6 +97,10 @@ function makeUpdateApi(stub: UpdateStubState): SqlDiffApi {
           patch.ignoredVersion !== undefined
             ? patch.ignoredVersion
             : stub.snapshot.prefs.ignoredVersion,
+        downloadMirror:
+          patch.downloadMirror !== undefined
+            ? patch.downloadMirror
+            : stub.snapshot.prefs.downloadMirror,
       };
       const state =
         patch.ignoredVersion && stub.snapshot.state.info?.version === patch.ignoredVersion
@@ -349,7 +353,7 @@ describe('update prefs', () => {
   it('forwards prefs patch, refetches snapshot and closes the dialog when ignoring a version', async () => {
     const available = snapshot({
       state: { phase: 'available', mode: 'download', currentVersion: '0.1.1', info: INFO },
-      prefs: { autoCheck: true, ignoredVersion: null },
+      prefs: { autoCheck: true, ignoredVersion: null, downloadMirror: 'auto' },
     });
     const stub = makeStub({ snapshot: available });
     vi.stubGlobal('window', { sqldiff: makeUpdateApi(stub) });
