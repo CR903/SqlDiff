@@ -157,9 +157,9 @@ describe('规则匹配与任务卡', () => {
 
   it('buildScenarioTaskCards 按场景/规则顺序生成，保留空卡', () => {
     const scenarios: Scenario[] = [
-      { id: 's1', name: '字段', rules: [rule('column', 'add'), rule('column', 'modify')] },
-      { id: 's2', name: '数据', rules: [rule('data', 'add')] },
-      { id: 's3', name: '未选', rules: [rule('view', 'drop')] },
+      { id: 's1', name: '字段', enabled: true, rules: [rule('column', 'add'), rule('column', 'modify')] },
+      { id: 's2', name: '数据', enabled: true, rules: [rule('data', 'add')] },
+      { id: 's3', name: '未选', enabled: true, rules: [rule('view', 'drop')] },
     ];
     const groups = buildScenarioTaskCards(items, scenarios, ['s2', 's1']);
     expect(groups.map((g) => g.scenario.id)).toEqual(['s1', 's2']);
@@ -173,18 +173,18 @@ describe('规则匹配与任务卡', () => {
     expect(ruleLabel(rule('column', 'add'))).toBe('新增字段');
     expect(ruleLabel(rule('index', 'drop'))).toBe('删除索引');
     expect(ruleLabel(rule('data', 'modify'))).toBe('修改数据');
-    expect(scenarioSummary({ id: 's', name: 'x', rules: [rule('table', 'add'), rule('table', 'drop')] })).toBe('新增表、删除表');
+    expect(scenarioSummary({ id: 's', name: 'x', enabled: true, rules: [rule('table', 'add'), rule('table', 'drop')] })).toBe('新增表、删除表');
   });
 });
 
 describe('requiredScopesForScenarios：场景驱动范围', () => {
   const scenarios: Scenario[] = [
-    { id: 'table', name: '表', rules: [rule('table', 'add')] },
-    { id: 'field', name: '字段', rules: [rule('column', 'add'), rule('index', 'drop')] },
-    { id: 'view', name: '视图', rules: [rule('view', 'modify')] },
-    { id: 'fn', name: '函数', rules: [rule('function', 'add'), rule('procedure', 'drop')] },
-    { id: 'data', name: '数据', rules: [rule('data', 'add')] },
-    { id: 'empty', name: '空', rules: [] },
+    { id: 'table', name: '表', enabled: true, rules: [rule('table', 'add')] },
+    { id: 'field', name: '字段', enabled: true, rules: [rule('column', 'add'), rule('index', 'drop')] },
+    { id: 'view', name: '视图', enabled: true, rules: [rule('view', 'modify')] },
+    { id: 'fn', name: '函数', enabled: true, rules: [rule('function', 'add'), rule('procedure', 'drop')] },
+    { id: 'data', name: '数据', enabled: true, rules: [rule('data', 'add')] },
+    { id: 'empty', name: '空', enabled: true, rules: [] },
   ];
 
   it('多场景并集去重且按稳定顺序', () => {
@@ -240,6 +240,7 @@ describe('持久化归一与解析', () => {
       {
         id: 's1',
         name: '我的场景',
+        enabled: true,
         rules: [
           { id: 'r1', object: 'column', action: 'add' },
           { id: 'r3', object: 'index', action: 'drop' },
@@ -261,12 +262,13 @@ describe('持久化归一与解析', () => {
     expect(parseStoredSelectedScenarioIds(null)).toBeNull();
   });
 
-  it('resolveSelectedScenarioIds：null 默认选中非纯数据场景；过滤不存在 id；空数组保留为空', () => {
+  it('resolveSelectedScenarioIds：null 默认选中非纯数据场景；过滤不存在 id 与停用场景；空数组保留为空', () => {
     const scenarios = defaultScenarios();
+    scenarios[0] = { ...scenarios[0], enabled: false };
     expect(resolveSelectedScenarioIds(null, scenarios)).toEqual(
-      scenarios.filter((s) => s.id !== 'builtin-data').map((s) => s.id),
+      scenarios.filter((s) => s.enabled && s.id !== 'builtin-data').map((s) => s.id),
     );
-    expect(resolveSelectedScenarioIds(['builtin-table', 'gone'], scenarios)).toEqual(['builtin-table']);
+    expect(resolveSelectedScenarioIds(['builtin-table', 'builtin-view', 'gone'], scenarios)).toEqual(['builtin-view']);
     expect(resolveSelectedScenarioIds([], scenarios)).toEqual([]);
   });
 
@@ -275,5 +277,27 @@ describe('持久化归一与解析', () => {
     expect(copied.id).not.toBe(DEFAULT_SCENARIOS[0].id);
     expect(copied.name).toContain('副本');
     expect(copied.rules.map((r) => r.id)).not.toEqual(DEFAULT_SCENARIOS[0].rules.map((r) => r.id));
+    expect(copied.enabled).toBe(true);
+  });
+
+  it('停用场景不参与范围推导、任务卡与默认选中', () => {
+    const scenarios: Scenario[] = [
+      { id: 'on', name: '启用', enabled: true, rules: [rule('table', 'add')] },
+      { id: 'off', name: '停用', enabled: false, rules: [rule('view', 'modify')] },
+    ];
+    expect(requiredScopesForScenarios(scenarios, ['on', 'off'])).toEqual({ scopes: ['table'], includeData: false });
+    expect(buildScenarioTaskCards([], scenarios, ['on', 'off']).map((g) => g.scenario.id)).toEqual(['on']);
+    expect(resolveSelectedScenarioIds(null, scenarios)).toEqual(['on']);
+  });
+
+  it('normalizeScenarios 保留 enabled=false，缺省按启用处理', () => {
+    const raw = [
+      { id: 'a', name: 'A', enabled: false, rules: [{ id: 'r1', object: 'table', action: 'add' }] },
+      { id: 'b', name: 'B', rules: [{ id: 'r2', object: 'view', action: 'drop' }] },
+    ];
+    expect(normalizeScenarios(raw)).toEqual([
+      { id: 'a', name: 'A', enabled: false, rules: [{ id: 'r1', object: 'table', action: 'add' }] },
+      { id: 'b', name: 'B', enabled: true, rules: [{ id: 'r2', object: 'view', action: 'drop' }] },
+    ]);
   });
 });

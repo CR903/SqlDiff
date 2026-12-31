@@ -44,6 +44,7 @@ describe('场景 store CRUD 与持久化', () => {
     const s = {
       id: 'custom-1',
       name: '只新增索引',
+      enabled: true,
       rules: [{ id: 'r1', object: 'index' as const, action: 'add' as const }],
     };
     useDesktopStore.getState().saveScenario(s);
@@ -93,6 +94,28 @@ describe('场景 store CRUD 与持久化', () => {
     useDesktopStore.getState().removeScenario('builtin-table');
     const state = useDesktopStore.getState();
     expect(state.scenarios.some((x) => x.id === 'builtin-table')).toBe(false);
+    expect(state.selectedScenarioIds).not.toContain('builtin-table');
+  });
+
+  it('setScenarioEnabled 停用：持久化并从选中集合移除；启用不自动选中', () => {
+    useDesktopStore.getState().setScenarioEnabled('builtin-table', false);
+    let state = useDesktopStore.getState();
+    expect(state.scenarios.find((s) => s.id === 'builtin-table')?.enabled).toBe(false);
+    expect(state.selectedScenarioIds).not.toContain('builtin-table');
+    expect(parseStoredScenarios(storage.getItem('sqldiff.scenarios.v1'))?.find((s) => s.id === 'builtin-table')?.enabled).toBe(false);
+    expect(parseStoredSelectedScenarioIds(storage.getItem('sqldiff.selectedScenarios.v1'))).not.toContain('builtin-table');
+
+    useDesktopStore.getState().setScenarioEnabled('builtin-table', true);
+    state = useDesktopStore.getState();
+    expect(state.scenarios.find((s) => s.id === 'builtin-table')?.enabled).toBe(true);
+    expect(state.selectedScenarioIds).not.toContain('builtin-table');
+  });
+
+  it('saveScenario 保存停用场景：移出选中集合', () => {
+    const src = defaultScenarios().find((s) => s.id === 'builtin-table')!;
+    useDesktopStore.getState().saveScenario({ ...src, enabled: false });
+    const state = useDesktopStore.getState();
+    expect(state.scenarios.find((s) => s.id === 'builtin-table')?.enabled).toBe(false);
     expect(state.selectedScenarioIds).not.toContain('builtin-table');
   });
 

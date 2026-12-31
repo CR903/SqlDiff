@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useDesktopStore, type LeftTab, type SlotId } from './store';
 import type { CompareRequest, CompareResult, CoverageReason, DataTableStatus, DiffItem, ExcludedObject, HistoryEntry, NodeMeta, ObjectType, ResultSource, ReviewManifest, SecretBundle } from '../src-core/types';
 import { sanitizeIpcError } from '../src-core/ipc-error';
@@ -34,7 +35,8 @@ import {
   itemsForRule,
   requiredScopesForScenarios,
   ruleLabel,
-  scenarioSummary,
+  scenarioActionLabel,
+  scenarioObjectLabel,
   type Scenario,
   type ScenarioAction,
   type ScenarioObject,
@@ -415,6 +417,58 @@ function Slot({
   );
 }
 
+function ScenarioRulesPopover({
+  scenario,
+  anchorRect,
+}: {
+  scenario: Scenario;
+  anchorRect: DOMRect;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const gap = 8;
+    const margin = 8;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    let left = anchorRect.left + anchorRect.width / 2 - w / 2;
+    left = Math.max(margin, Math.min(left, window.innerWidth - w - margin));
+    let top = anchorRect.bottom + gap;
+    if (top + h > window.innerHeight - margin) {
+      top = Math.max(margin, anchorRect.top - h - gap);
+    }
+    setPos({ left, top });
+  }, [anchorRect, scenario]);
+
+  return createPortal(
+    <div
+      ref={ref}
+      className="scenario-popover"
+      role="tooltip"
+      style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
+    >
+      <div className="scenario-popover-head">
+        <span className="scenario-popover-title">{scenario.name}</span>
+        <span className="scenario-popover-sub">{scenario.rules.length} 条规则</span>
+      </div>
+      <div className="scenario-popover-list">
+        {scenario.rules.map((r) => (
+          <div className="scenario-popover-rule" key={r.id}>
+            <span className="scenario-popover-object">{scenarioObjectLabel(r.object)}</span>
+            <span className="scenario-popover-arrow">→</span>
+            <span className="scenario-popover-action">{scenarioActionLabel(r.action)}</span>
+          </div>
+        ))}
+        {scenario.rules.length === 0 && <div className="scenario-popover-empty">暂无规则</div>}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 function CompareSlots({
   nodes,
   slotA,
@@ -460,13 +514,19 @@ function CompareSlots({
   onCancel: () => void;
   onToggleCollapsed: () => void;
 }) {
-  const selectedScenarios = scenarios.filter((s) => selectedScenarioIds.includes(s.id));
+  const enabledScenarios = scenarios.filter((s) => s.enabled);
+  const selectedScenarios = enabledScenarios.filter((s) => selectedScenarioIds.includes(s.id));
   const hasRunnableRules = selectedScenarios.some((s) => s.rules.length > 0);
   const canRun = !comparing && !!slotA && !!slotB && hasRunnableRules;
   const nodeA = nodes.find((n) => n.id === slotA) ?? null;
   const nodeB = nodes.find((n) => n.id === slotB) ?? null;
   const aliasA = nodeA?.alias ?? '未选 A';
   const aliasB = nodeB?.alias ?? '未选 B';
+  const [hoveredScenario, setHoveredScenario] = useState<{ scenario: Scenario; rect: DOMRect } | null>(null);
+
+  useEffect(() => {
+    if (collapsed) setHoveredScenario(null);
+  }, [collapsed]);
   return (
     <div className={collapsed ? 'card compare-card collapsed' : 'card compare-card'}>
       <div className="compare-body">
@@ -487,21 +547,27 @@ function CompareSlots({
             <div className="scenario-pick-head">
               <span className="scenario-pick-title">对比场景</span>
               <span className="hint">
-                已选 {selectedScenarioIds.length} / {scenarios.length}
+                已选 {selectedScenarios.length} / {enabledScenarios.length}
               </span>
               <button className="link-btn" onClick={onManageScenarios} title="新增 / 编辑 / 复制 / 删除场景规则">
                 管理场景
               </button>
             </div>
             <div className="scenario-chips" role="group" aria-label="对比场景选择">
-              {scenarios.map((s) => {
+              {enabledScenarios.map((s) => {
                 const active = selectedScenarioIds.includes(s.id);
-                const summary = scenarioSummary(s);
                 return (
                   <label
                     key={s.id}
                     className={active ? 'scenario-chip active' : 'scenario-chip'}
-                    title={summary ? `规则：${summary}` : '该场景暂无规则，不参与对比'}
+                    onMouseEnter={(e) =>
+                      setHoveredScenario({ scenario: s, rect: e.currentTarget.getBoundingClientRect() })
+                    }
+                    onMouseLeave={() => setHoveredScenario(null)}
+                    onFocus={(e) =>
+                      setHoveredScenario({ scenario: s, rect: e.currentTarget.getBoundingClientRect() })
+                    }
+                    onBlur={() => setHoveredScenario(null)}
                   >
                     <input
                       type="checkbox"
@@ -513,7 +579,9 @@ function CompareSlots({
                   </label>
                 );
               })}
-              {scenarios.length === 0 && <span className="hint">暂无场景</span>}
+              {enabledScenarios.length === 0 && (
+                <span className="hint">{scenarios.length === 0 ? '暂无场景' : '暂无启用场景'}</span>
+              )}
             </div>
           </div>
           <div className="scope-row">
@@ -555,7 +623,7 @@ function CompareSlots({
             {nodeB && <span className="hint">{nodeB.host} · {nodeB.database}</span>}
           </div>
           <div className="compare-collapsed-item">
-            <span className="compare-collapsed-label">场景 {selectedScenarioIds.length}/{scenarios.length}</span>
+            <span className="compare-collapsed-label">场景 {selectedScenarios.length}/{enabledScenarios.length}</span>
             <span>{selectedScenarios.length > 0 ? selectedScenarios.map((s) => `${s.name}（${s.rules.length}）`).join('、') : '无'}</span>
           </div>
           {tableFilter && (
@@ -582,6 +650,9 @@ function CompareSlots({
       >
         <span className="compare-toggle-chevron" />
       </button>
+      {!collapsed && hoveredScenario && (
+        <ScenarioRulesPopover scenario={hoveredScenario.scenario} anchorRect={hoveredScenario.rect} />
+      )}
     </div>
   );
 }
@@ -591,7 +662,7 @@ function CompareSlots({
 // ---------------------------------------------------------------------------
 
 function cloneScenario(s: Scenario): Scenario {
-  return { id: s.id, name: s.name, rules: s.rules.map((r) => ({ ...r })) };
+  return { id: s.id, name: s.name, enabled: s.enabled, rules: s.rules.map((r) => ({ ...r })) };
 }
 
 function nextUnusedRule(rules: ScenarioRule[]): { object: ScenarioObject; action: ScenarioAction } | null {
@@ -610,6 +681,7 @@ function ScenarioModal({
   scenarios,
   onClose,
   onSaveScenario,
+  onSetScenarioEnabled,
   onDuplicateScenario,
   onRemoveScenario,
   onResetScenarios,
@@ -618,6 +690,7 @@ function ScenarioModal({
   scenarios: Scenario[];
   onClose: () => void;
   onSaveScenario: (scenario: Scenario) => void;
+  onSetScenarioEnabled: (id: string, enabled: boolean) => void;
   onDuplicateScenario: (id: string) => void;
   onRemoveScenario: (id: string) => void;
   onResetScenarios: () => void;
@@ -645,12 +718,18 @@ function ScenarioModal({
     const s: Scenario = {
       id: createScenarioId(),
       name: `新场景 ${scenarios.length + 1}`,
+      enabled: true,
       rules: [{ id: createRuleId(), object: 'table', action: 'add' }],
     };
     onSaveScenario(s);
     setDraft(cloneScenario(s));
     setError(null);
     onToast(`已新增场景：${s.name}`);
+  };
+
+  const toggleScenarioEnabled = (s: Scenario, enabled: boolean): void => {
+    onSetScenarioEnabled(s.id, enabled);
+    if (draft?.id === s.id) setDraft({ ...draft, enabled });
   };
 
   const handleDuplicate = (): void => {
@@ -725,8 +804,8 @@ function ScenarioModal({
       }
       seen.add(key);
     }
-    onSaveScenario({ id: draft.id, name, rules: draft.rules.map((r) => ({ ...r })) });
-    setDraft({ ...draft, name, rules: draft.rules.map((r) => ({ ...r })) });
+    onSaveScenario({ id: draft.id, name, enabled: draft.enabled !== false, rules: draft.rules.map((r) => ({ ...r })) });
+    setDraft({ ...draft, name, enabled: draft.enabled !== false, rules: draft.rules.map((r) => ({ ...r })) });
     setError(null);
     onToast(`已保存场景：${name}`);
   };
@@ -757,14 +836,27 @@ function ScenarioModal({
             </button>
             <div className="scenario-manage-items">
               {scenarios.map((s) => (
-                <button
+                <div
                   key={s.id}
-                  className={draft?.id === s.id ? 'scenario-manage-item active' : 'scenario-manage-item'}
-                  onClick={() => selectScenario(s)}
+                  className={
+                    (draft?.id === s.id ? 'scenario-manage-item active' : 'scenario-manage-item') +
+                    (s.enabled ? '' : ' disabled')
+                  }
                 >
-                  <span className="scenario-manage-name">{s.name}</span>
-                  <span className="hint">{s.rules.length} 规则</span>
-                </button>
+                  <button className="scenario-manage-select" onClick={() => selectScenario(s)}>
+                    <span className="scenario-manage-name">{s.name}</span>
+                    <span className="hint">{s.rules.length} 规则{s.enabled ? '' : ' · 已停用'}</span>
+                  </button>
+                  <label className="scenario-enable-toggle" title={s.enabled ? '停用场景' : '启用场景'}>
+                    <input
+                      type="checkbox"
+                      checked={s.enabled}
+                      onChange={(e) => toggleScenarioEnabled(s, e.target.checked)}
+                      aria-label={`${s.enabled ? '停用' : '启用'}场景 ${s.name}`}
+                    />
+                    <span>{s.enabled ? '启用' : '停用'}</span>
+                  </label>
+                </div>
               ))}
               {scenarios.length === 0 && <div className="empty">暂无场景，点上方新建或恢复默认</div>}
             </div>
@@ -2331,6 +2423,7 @@ export default function App() {
   const clearSlots = useDesktopStore((s) => s.clearSlots);
   const toggleScenarioSelected = useDesktopStore((s) => s.toggleScenarioSelected);
   const saveScenario = useDesktopStore((s) => s.saveScenario);
+  const setScenarioEnabled = useDesktopStore((s) => s.setScenarioEnabled);
   const duplicateScenarioById = useDesktopStore((s) => s.duplicateScenarioById);
   const removeScenario = useDesktopStore((s) => s.removeScenario);
   const resetScenarios = useDesktopStore((s) => s.resetScenarios);
@@ -2974,6 +3067,7 @@ export default function App() {
           scenarios={scenarios}
           onClose={() => setScenarioModalOpen(false)}
           onSaveScenario={saveScenario}
+          onSetScenarioEnabled={setScenarioEnabled}
           onDuplicateScenario={duplicateScenarioById}
           onRemoveScenario={removeScenario}
           onResetScenarios={resetScenarios}

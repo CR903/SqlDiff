@@ -84,7 +84,7 @@ describe('runCompare 门禁：至少选择一个含规则的场景', () => {
     vi.stubGlobal('window', { sqldiff: api });
     const scenarios = defaultScenarios();
     useDesktopStore.setState({
-      scenarios: [...scenarios, { id: 'empty', name: '空场景', rules: [] }],
+      scenarios: [...scenarios, { id: 'empty', name: '空场景', enabled: true, rules: [] }],
       selectedScenarioIds: ['empty'],
     });
 

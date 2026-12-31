@@ -170,7 +170,12 @@ const initialSelectedScenarioIds = readStoredSelectedIds(initialScenarios);
 
 /** 对比时的场景快照（避免对比后切场景/改规则，旧差异结果被立刻套到新场景上）。 */
 function snapshotScenarios(scenarios: Scenario[]): Scenario[] {
-  return scenarios.map((s) => ({ id: s.id, name: s.name, rules: s.rules.map((r) => ({ ...r })) }));
+  return scenarios.map((s) => ({
+    id: s.id,
+    name: s.name,
+    enabled: s.enabled,
+    rules: s.rules.map((r) => ({ ...r })),
+  }));
 }
 
 /** 数据逐表状态 -> 中文（进度条文本用）。 */
@@ -264,6 +269,8 @@ interface DesktopState {
   setSelectedScenarioIds: (ids: string[]) => void;
   /** 保存场景（按 id upsert；写 localStorage 并清空按卡 Preflight 结果）。 */
   saveScenario: (scenario: Scenario) => void;
+  /** 启用/停用场景：停用会移出当前选中集合，不显示在对比场景区。 */
+  setScenarioEnabled: (id: string, enabled: boolean) => void;
   /** 复制场景（新 id / 新规则 id；选中副本）。 */
   duplicateScenarioById: (id: string) => void;
   removeScenario: (id: string) => void;
@@ -387,14 +394,32 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       const scenarios = exists
         ? s.scenarios.map((x) => (x.id === scenario.id ? scenario : x))
         : [...s.scenarios, scenario];
-      const selectedScenarioIds = exists
-        ? s.selectedScenarioIds
-        : [...s.selectedScenarioIds, scenario.id];
+      let selectedScenarioIds = s.selectedScenarioIds;
+      if (!scenario.enabled) {
+        selectedScenarioIds = selectedScenarioIds.filter((x) => x !== scenario.id);
+      } else if (!exists) {
+        selectedScenarioIds = [...selectedScenarioIds, scenario.id];
+      }
       writeStoredScenarios(scenarios);
-      if (!exists) writeStoredSelectedIds(selectedScenarioIds);
+      writeStoredSelectedIds(selectedScenarioIds);
       return {
         scenarios,
-        ...(exists ? {} : { selectedScenarioIds }),
+        selectedScenarioIds,
+        preflightResults: {},
+        preflightRunningKey: null,
+      };
+    }),
+  setScenarioEnabled: (id, enabled) =>
+    set((s) => {
+      const scenarios = s.scenarios.map((x) => (x.id === id ? { ...x, enabled } : x));
+      const selectedScenarioIds = enabled
+        ? s.selectedScenarioIds
+        : s.selectedScenarioIds.filter((x) => x !== id);
+      writeStoredScenarios(scenarios);
+      writeStoredSelectedIds(selectedScenarioIds);
+      return {
+        scenarios,
+        selectedScenarioIds,
         preflightResults: {},
         preflightRunningKey: null,
       };
@@ -405,7 +430,9 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       if (!src) return {};
       const copy = duplicateScenarioOf(src);
       const scenarios = [...s.scenarios, copy];
-      const selectedScenarioIds = [...s.selectedScenarioIds, copy.id];
+      const selectedScenarioIds = copy.enabled
+        ? [...s.selectedScenarioIds, copy.id]
+        : s.selectedScenarioIds;
       writeStoredScenarios(scenarios);
       writeStoredSelectedIds(selectedScenarioIds);
       return {

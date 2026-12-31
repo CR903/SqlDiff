@@ -26,6 +26,8 @@ export interface ScenarioRule {
 export interface Scenario {
   id: string;
   name: string;
+  /** 是否启用：停用后不出现在对比场景选择区，也不参与对比范围推导。 */
+  enabled: boolean;
   rules: ScenarioRule[];
 }
 
@@ -117,6 +119,7 @@ export const DEFAULT_SCENARIOS: ReadonlyArray<Scenario> = [
   {
     id: 'builtin-table',
     name: '表变更',
+    enabled: true,
     rules: [
       { id: 'builtin-table-add', object: 'table', action: 'add' },
       { id: 'builtin-table-modify', object: 'table', action: 'modify' },
@@ -126,6 +129,7 @@ export const DEFAULT_SCENARIOS: ReadonlyArray<Scenario> = [
   {
     id: 'builtin-column',
     name: '字段变更',
+    enabled: true,
     rules: [
       { id: 'builtin-column-add', object: 'column', action: 'add' },
       { id: 'builtin-column-modify', object: 'column', action: 'modify' },
@@ -135,6 +139,7 @@ export const DEFAULT_SCENARIOS: ReadonlyArray<Scenario> = [
   {
     id: 'builtin-index',
     name: '索引变更',
+    enabled: true,
     rules: [
       { id: 'builtin-index-add', object: 'index', action: 'add' },
       { id: 'builtin-index-drop', object: 'index', action: 'drop' },
@@ -143,6 +148,7 @@ export const DEFAULT_SCENARIOS: ReadonlyArray<Scenario> = [
   {
     id: 'builtin-view',
     name: '视图变更',
+    enabled: true,
     rules: [
       { id: 'builtin-view-add', object: 'view', action: 'add' },
       { id: 'builtin-view-modify', object: 'view', action: 'modify' },
@@ -152,6 +158,7 @@ export const DEFAULT_SCENARIOS: ReadonlyArray<Scenario> = [
   {
     id: 'builtin-procedure',
     name: '过程变更',
+    enabled: true,
     rules: [
       { id: 'builtin-procedure-add', object: 'procedure', action: 'add' },
       { id: 'builtin-procedure-modify', object: 'procedure', action: 'modify' },
@@ -161,6 +168,7 @@ export const DEFAULT_SCENARIOS: ReadonlyArray<Scenario> = [
   {
     id: 'builtin-function',
     name: '函数变更',
+    enabled: true,
     rules: [
       { id: 'builtin-function-add', object: 'function', action: 'add' },
       { id: 'builtin-function-modify', object: 'function', action: 'modify' },
@@ -170,6 +178,7 @@ export const DEFAULT_SCENARIOS: ReadonlyArray<Scenario> = [
   {
     id: 'builtin-data',
     name: '数据变更',
+    enabled: true,
     rules: [
       { id: 'builtin-data-add', object: 'data', action: 'add' },
       { id: 'builtin-data-modify', object: 'data', action: 'modify' },
@@ -273,7 +282,7 @@ export function buildScenarioTaskCards(
 ): ScenarioGroup[] {
   const selected = new Set(selectedIds);
   return scenarios
-    .filter((s) => selected.has(s.id))
+    .filter((s) => s.enabled && selected.has(s.id))
     .map((scenario) => ({
       scenario,
       cards: scenario.rules.map((rule) => ({
@@ -299,7 +308,7 @@ export function requiredScopesForScenarios(
   const scopes = new Set<ObjectType>();
   let includeData = false;
   for (const scenario of scenarios) {
-    if (!selected.has(scenario.id)) continue;
+    if (!scenario.enabled || !selected.has(scenario.id)) continue;
     for (const rule of scenario.rules) {
       if (rule.object === 'data') {
         includeData = true;
@@ -342,6 +351,7 @@ export function normalizeScenarios(raw: unknown): Scenario[] | null {
     const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id : null;
     const name = typeof rec.name === 'string' ? rec.name.trim() : '';
     if (!id || !name || seenScenarioIds.has(id)) continue;
+    const enabled = rec.enabled !== false;
     const rulesRaw = Array.isArray(rec.rules) ? rec.rules : [];
     const rules: ScenarioRule[] = [];
     const seenRuleIds = new Set<string>();
@@ -360,7 +370,7 @@ export function normalizeScenarios(raw: unknown): Scenario[] | null {
     }
     if (rules.length === 0) continue;
     seenScenarioIds.add(id);
-    out.push({ id, name, rules });
+    out.push({ id, name, enabled, rules });
   }
   if (raw.length > 0 && out.length === 0) return null;
   return out;
@@ -413,10 +423,10 @@ export function resolveSelectedScenarioIds(
 ): string[] {
   if (ids === null) {
     return scenarios
-      .filter((s) => s.rules.some((r) => r.object !== 'data'))
+      .filter((s) => s.enabled && s.rules.some((r) => r.object !== 'data'))
       .map((s) => s.id);
   }
-  const valid = new Set(scenarios.map((s) => s.id));
+  const valid = new Set(scenarios.filter((s) => s.enabled).map((s) => s.id));
   return [...new Set(ids)].filter((id) => valid.has(id));
 }
 
@@ -425,6 +435,7 @@ export function duplicateScenario(scenario: Scenario): Scenario {
   return {
     id: createScenarioId(),
     name: `${scenario.name} 副本`,
+    enabled: scenario.enabled,
     rules: scenario.rules.map((r) => ({ id: createRuleId(), object: r.object, action: r.action })),
   };
 }
