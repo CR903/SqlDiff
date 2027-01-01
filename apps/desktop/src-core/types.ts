@@ -145,9 +145,21 @@ export interface ConnTestResult {
   message?: string;
 }
 
+/**
+ * 对比来源（P1-2 离线快照）：节点实时库或本地快照。
+ * CompareRequest 的 aSource/bSource 可选；缺省由 aId/bId 构造 node source（旧调用零破坏）。
+ */
+export type CompareSource =
+  | { kind: 'node'; nodeId: string }
+  | { kind: 'snapshot'; snapshotId: string };
+
 export interface CompareRequest {
+  /** 兼容旧调用：node 来源的节点 id；快照来源时可为空串（实际以 aSource/bSource 为准）。 */
   aId: string;
   bId: string;
+  /** 显式来源（P1-2）；缺省时按 aId/bId 视为 node source。 */
+  aSource?: CompareSource;
+  bSource?: CompareSource;
   /** 结构范围；可携带 'data' 表示同时跑数据对比（与 includeData 等价，兼容旧调用）。 */
   scopes: Array<ObjectType | DataScope>;
   tableFilter?: string;

@@ -2,7 +2,7 @@
 // 用内置 DatabaseMetadata 快照经 compareRun 生成演示差异，保证三栏可交互。
 // 快照覆盖 CREATE / DROP / CHANGE 与表/视图/过程/函数四类型（含高危 DROP TABLE）。
 
-import type { DatabaseMetadata } from '../src-main/metadata';
+import type { DatabaseMetadata } from '../src-core/metadata-types';
 import { compareRun, type CompareRunOptions } from '../src-core/compare';
 import { postFilterResult } from '../src-core/compare-filter';
 import type { CompareResult, ObjectType } from '../src-core/types';

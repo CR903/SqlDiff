@@ -12,6 +12,8 @@ import { randomUUID } from 'node:crypto';
 import type {
   CompareRequest,
   CompareResult,
+  CompareSource,
+  CoverageSkip,
   DataTablePair,
   ExcludedObject,
   HistoryEntry,
@@ -28,7 +30,19 @@ import {
   normalizeScopes,
   postFilterResult,
 } from '../src-core/compare-filter';
-import { crossEngineMessage, engineDialect, isSameEngine, resolveEngine } from '../src-core/engine';
+import {
+  crossEngineMessage,
+  engineDialect,
+  isSameEngine,
+  resolveEngine,
+} from '../src-core/engine';
+import type { Engine } from '../src-core/engine';
+import {
+  SNAPSHOT_NO_DATA_MESSAGE,
+  requestSourceOf,
+  snapshotLabel,
+  type SchemaSnapshot,
+} from '../src-core/snapshot';
 import { visibilityFor } from '../src-core/visibility';
 import { getEngineAdapter, type DbPoolLike } from './engines';
 import { runDataCompare } from './data-run';
@@ -37,6 +51,7 @@ import {
   type DatabaseMetadata,
   type MetadataSnapshot,
 } from './metadata';
+import { getSnapshot } from './snapshots';
 import { appendHistory, loadNodes } from './store-json';
 import type { Vault } from './vault';
 
@@ -183,6 +198,39 @@ function findNodeOrThrow(nodes: NodeMeta[], id: string, which: 'A' | 'B'): NodeM
 }
 
 /**
+ * 解析请求某一侧的来源：显式 aSource/bSource 优先（非法时明确拒绝，不静默回退），
+ * 缺省回退旧 aId/bId 节点来源（旧调用零破坏）。
+ */
+function sideSourceOf(req: CompareRequest, side: 'A' | 'B'): CompareSource | null {
+  const explicit = (req as { aSource?: unknown; bSource?: unknown })[
+    side === 'A' ? 'aSource' : 'bSource'
+  ];
+  if (explicit !== undefined && explicit !== null) {
+    const parsed = requestSourceOf({ aSource: explicit }, 'A');
+    if (!parsed) throw new Error(`compare: ${side} 侧来源非法`);
+    return parsed;
+  }
+  const legacy = side === 'A' ? req.aId : req.bId;
+  return typeof legacy === 'string' && legacy ? { kind: 'node', nodeId: legacy } : null;
+}
+
+/** 快照侧同样应用表关键字过滤（只作用于表），与实时侧 fetchMetadata 的 tableFilter 口径一致。 */
+function filterSnapshotTables(meta: DatabaseMetadata, tableFilter: string): DatabaseMetadata {
+  const kw = tableFilter.trim().toLowerCase();
+  if (!kw) return meta;
+  const tables = Object.fromEntries(
+    Object.entries(meta.tables).filter(([name]) => name.toLowerCase().includes(kw)),
+  );
+  return { ...meta, tables };
+}
+
+interface SideData {
+  meta: DatabaseMetadata;
+  skipped: CoverageSkip[];
+  visibility: VisibilityAssessment;
+}
+
+/**
  * compare.run 主入口（main.ts IPC 直调）。
  * - aId/bId 必填且不能相同；
  * - 建池后并发拉元数据，任一失败时先关池再抛错（隧道保留复用，不关）；
@@ -197,62 +245,115 @@ export async function runCompareRequest(
   ctx: CompareRunContext,
   hooks: CompareRunHooks = {},
 ): Promise<CompareResult> {
-  const aId = typeof req?.aId === 'string' ? req.aId : '';
-  const bId = typeof req?.bId === 'string' ? req.bId : '';
-  if (!aId || !bId) throw new Error('compare: 请先在 A / B 槽各放入一个节点');
-  if (aId === bId) throw new Error('compare: A / B 不能是同一节点（交换方向请用 ⇄ 交换）');
-  const scopes = normalizeScopes(req?.scopes);
-  const tableFilter = typeof req?.tableFilter === 'string' ? req.tableFilter : '';
-  const wantData = hasDataScope(req?.scopes, req?.includeData);
+  const request = (req ?? {}) as CompareRequest;
+  const sourceA = sideSourceOf(request, 'A');
+  const sourceB = sideSourceOf(request, 'B');
+  if (!sourceA || !sourceB) {
+    throw new Error('compare: 请先在 A / B 槽各放入一个节点或快照');
+  }
+  if (sourceA.kind === 'node' && sourceB.kind === 'node' && sourceA.nodeId === sourceB.nodeId) {
+    throw new Error('compare: A / B 不能是同一节点（交换方向请用 ⇄ 交换）');
+  }
+  const scopes = normalizeScopes(request.scopes);
+  const tableFilter = typeof request.tableFilter === 'string' ? request.tableFilter : '';
+  const wantData = hasDataScope(request.scopes, request.includeData);
+  // 快照不含行数据：含 data 作用域直接拒绝（不假装无差异），在建连/读快照之前拦截。
+  if (wantData && (sourceA.kind === 'snapshot' || sourceB.kind === 'snapshot')) {
+    throw new Error(SNAPSHOT_NO_DATA_MESSAGE);
+  }
 
+  // 快照侧只读本地文件（无网络/无数据库）；节点侧沿用既有节点加载 + 引擎适配采集。
+  const snapshotA =
+    sourceA.kind === 'snapshot'
+      ? getSnapshot({ userDataDir: ctx.userDataDir }, sourceA.snapshotId)
+      : null;
+  const snapshotB =
+    sourceB.kind === 'snapshot'
+      ? getSnapshot({ userDataDir: ctx.userDataDir }, sourceB.snapshotId)
+      : null;
   const nodes = loadNodes(ctx.userDataDir);
-  const nodeA = findNodeOrThrow(nodes, aId, 'A');
-  const nodeB = findNodeOrThrow(nodes, bId, 'B');
-  const engineA = resolveEngine(nodeA);
-  const engineB = resolveEngine(nodeB);
+  const nodeA = sourceA.kind === 'node' ? findNodeOrThrow(nodes, sourceA.nodeId, 'A') : null;
+  const nodeB = sourceB.kind === 'node' ? findNodeOrThrow(nodes, sourceB.nodeId, 'B') : null;
+
+  const engineA: Engine = snapshotA ? snapshotA.engine : resolveEngine(nodeA);
+  const engineB: Engine = snapshotB ? snapshotB.engine : resolveEngine(nodeB);
   // 跨引擎拒绝：在建立连接/采集之前（避免无谓网络与不可比输出）；renderer 同文案。
   if (!isSameEngine(engineA, engineB)) {
     throw new Error(crossEngineMessage(engineA, engineB));
   }
   const adapter = getEngineAdapter(engineA);
   const dialect = engineDialect(engineA);
-  const secretA: SecretBundle = ctx.vault.getNodeSecret(aId) ?? {};
-  const secretB: SecretBundle = ctx.vault.getNodeSecret(bId) ?? {};
+  const databaseA = snapshotA ? snapshotA.source.database : (nodeA as NodeMeta).database;
+  const databaseB = snapshotB ? snapshotB.source.database : (nodeB as NodeMeta).database;
+  const labelA = snapshotA ? snapshotLabel(snapshotA) : (nodeA as NodeMeta).alias;
+  const labelB = snapshotB ? snapshotLabel(snapshotB) : (nodeB as NodeMeta).alias;
+
+  const secretOf = (node: NodeMeta | null): SecretBundle =>
+    node ? ctx.vault.getNodeSecret(node.id) ?? {} : {};
+  const secretA = secretOf(nodeA);
+  const secretB = secretOf(nodeB);
 
   let poolA: DbPoolLike | null = null;
   let poolB: DbPoolLike | null = null;
   try {
-    [poolA, poolB] = await Promise.all([
-      adapter.createPool(nodeA, secretA),
-      adapter.createPool(nodeB, secretB),
+    const [createdA, createdB] = await Promise.all<DbPoolLike | null>([
+      nodeA ? adapter.createPool(nodeA, secretA) : Promise.resolve(null),
+      nodeB ? adapter.createPool(nodeB, secretB) : Promise.resolve(null),
     ]);
-    const dbA = poolA;
-    const dbB = poolB;
-    const [snapA, snapB, visA, visB] = await Promise.all([
-      adapter.fetchMetadata(dbA, nodeA, { tableFilter, concurrency: MAX_CONCURRENCY }),
-      adapter.fetchMetadata(dbB, nodeB, { tableFilter, concurrency: MAX_CONCURRENCY }),
-      // 授权探针与元数据拉取并发（多一次往返，不串行拖慢比较）。
-      adapter.assessVisibility(dbA, nodeA),
-      adapter.assessVisibility(dbB, nodeB),
+    poolA = createdA;
+    poolB = createdB;
+
+    // 每一侧解析为统一结构：快照侧直接取本地 metadata/visibility/skipped；
+    // 节点侧并发拉取元数据与授权探针（保持既有并发语义）。
+    const resolveSide = async (
+      node: NodeMeta | null,
+      snapshot: SchemaSnapshot | null,
+      pool: DbPoolLike | null,
+    ): Promise<SideData> => {
+      if (snapshot) {
+        return {
+          meta: filterSnapshotTables(snapshot.metadata, tableFilter),
+          skipped: snapshot.skipped ?? [],
+          // 缺失 visibility 时保守按不可靠处理（visibilityFor → partial → 交集收窄），不产生假 DROP。
+          visibility: snapshot.visibility ?? { byDatabase: {}, reliable: false },
+        };
+      }
+      const liveNode = node as NodeMeta;
+      const db = pool as DbPoolLike;
+      const [snap, vis] = await Promise.all([
+        adapter.fetchMetadata(db, liveNode, { tableFilter, concurrency: MAX_CONCURRENCY }),
+        adapter.assessVisibility(db, liveNode),
+      ]);
+      return { meta: snap.meta, skipped: snap.skipped, visibility: vis };
+    };
+
+    const [sideA, sideB] = await Promise.all([
+      resolveSide(nodeA, snapshotA, poolA),
+      resolveSide(nodeB, snapshotB, poolB),
     ]);
-    const rawA = snapA.meta;
-    const rawB = snapB.meta;
+    const rawA = sideA.meta;
+    const rawB = sideB.meta;
+    const rawSnapA: MetadataSnapshot = { meta: rawA, skipped: sideA.skipped };
+    const rawSnapB: MetadataSnapshot = { meta: rawB, skipped: sideB.skipped };
     const filteredA = filterMetadataByScopes(rawA, scopes);
     const filteredB = filterMetadataByScopes(rawB, scopes);
     // 授权盲区收窄：假 DROP 由 compare.ts:110-117 在 core 内生成（missing 侧传空串），
     // 事后过滤 items 无法区分真假，只能在输入侧收窄为双方可见交集。
     // 两侧都可证明全量可见时 narrowToSharedVisibility 原样透传，输出与改动前一致。
-    const narrowed = narrowToSharedVisibility(filteredA, filteredB, visA, visB, {
-      a: nodeA.database,
-      b: nodeB.database,
+    const narrowed = narrowToSharedVisibility(filteredA, filteredB, sideA.visibility, sideB.visibility, {
+      a: databaseA,
+      b: databaseB,
     });
-    // compareRun 目标库用户名用于 DEFINER 归一（B 为待升级目标）；方言按引擎选择。
-    const base = compareRun(narrowed.a, narrowed.b, { targetUser: nodeB.user, dialect });
+    // compareRun 目标库用户名用于 DEFINER 归一（B 为待升级目标）；快照侧无用户名保持来源 DEFINER。
+    const base = compareRun(narrowed.a, narrowed.b, {
+      targetUser: nodeB?.user,
+      dialect,
+    });
     const result = postFilterResult(base.items, scopes, tableFilter);
     // 边界层显式标注来源（core 内无法判定）；覆盖报告在结构 diff 之后再附加，
     // 因为 postFilterResult 按 scopes/tableFilter 裁过 items。
     result.source = 'real';
-    result.coverage = mergeCoverage(snapA, snapB, scopes);
+    result.coverage = mergeCoverage(rawSnapA, rawSnapB, scopes);
     result.visibility = {
       excluded: narrowed.excluded,
       compared: narrowed.compared,
@@ -260,14 +361,17 @@ export async function runCompareRequest(
     };
 
     if (wantData) {
-      const pairs = resolveDataPairs(req, rawA.tables, rawB.tables);
+      // 已在上方拦截快照侧：此处必为 node ↔ node，aId/bId 必为非空节点 id。
+      const aId = (nodeA as NodeMeta).id;
+      const bId = (nodeB as NodeMeta).id;
+      const pairs = resolveDataPairs(request, rawA.tables, rawB.tables);
       const data = await runDataCompare(aId, bId, pairs, {
         ctx,
         dialect,
-        batchRows: req.dataOptions?.batchRows,
-        insertBatch: req.dataOptions?.insertBatch,
-        threshold: req.dataOptions?.threshold,
-        confirmOverThreshold: req.dataOptions?.confirmOverThreshold,
+        batchRows: request.dataOptions?.batchRows,
+        insertBatch: request.dataOptions?.insertBatch,
+        threshold: request.dataOptions?.threshold,
+        confirmOverThreshold: request.dataOptions?.confirmOverThreshold,
         ddlCacheA: rawA.tables,
         ddlCacheB: rawB.tables,
         onTable: (t) => hooks.onTable?.(t.a === t.b ? t.a : `${t.a}→${t.b}`, t.status, t.message),
@@ -288,10 +392,11 @@ export async function runCompareRequest(
     const entry: HistoryEntry = {
       id: randomUUID(),
       at: new Date().toISOString(),
-      aAlias: nodeA.alias,
-      bAlias: nodeB.alias,
-      aId: nodeA.id,
-      bId: nodeB.id,
+      aAlias: labelA,
+      bAlias: labelB,
+      // 快照侧没有节点 id：不写 aId/bId（旧字段可选，历史兼容）。
+      ...(nodeA ? { aId: nodeA.id } : {}),
+      ...(nodeB ? { bId: nodeB.id } : {}),
       diffCount: result.stats.ALL,
     };
     try {

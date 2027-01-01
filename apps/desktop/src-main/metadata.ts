@@ -11,6 +11,9 @@
 // design.md 数据流约定），大库不打爆连接。
 
 import type { CoverageReason, CoverageSkip, ObjectType } from '../src-core/types';
+import type { MetadataSnapshot } from '../src-core/metadata-types';
+
+export type { DatabaseMetadata, MetadataSnapshot } from '../src-core/metadata-types';
 
 /** SHOW CREATE 并发上限（design.md：限流 10）。 */
 export const MAX_CONCURRENCY = 10;
@@ -23,24 +26,6 @@ export interface DbQueryable {
 export interface RoutineInfo {
   name: string;
   kind: 'PROCEDURE' | 'FUNCTION';
-}
-
-/** M4 diff 的输入快照：name → CREATE 语句（拉取失败/无权限时为 null，M4 跳过）。 */
-export interface DatabaseMetadata {
-  tables: Record<string, string | null>;
-  views: Record<string, string | null>;
-  procedures: Record<string, string | null>;
-  functions: Record<string, string | null>;
-}
-
-/**
- * fetchMetadata 的并列返回：结构快照 + 未取到 SHOW CREATE 的对象明细。
- * `meta` 形状不变（null 跳过不变量，database-guidelines.md），
- * `skipped` 只是把原本静默的跳过显式化，不改变 diff 结果。
- */
-export interface MetadataSnapshot {
-  meta: DatabaseMetadata;
-  skipped: CoverageSkip[];
 }
 
 export interface FetchMetadataOptions {

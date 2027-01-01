@@ -8,6 +8,7 @@ In this repository, “backend” means the Electron main process plus code shar
 apps/desktop/
 ├── src-main/                 # Node/Electron runtime
 │   ├── engines/              # P1-1 engine adapters: types.ts, mysql-adapter.ts (mysql+mariadb), pg-adapter.ts, index.ts
+│   ├── snapshots.ts          # P1-2 snapshot store/capture/list/rename/remove/import + IPC helpers
 │   ├── update-manager.ts     # check/download/install update, mode resolution, prefs, timers
 │   ├── main.ts               # app lifecycle, BrowserWindow, ipcMain handlers
 │   ├── preload.ts            # contextBridge API and renderer-facing input types
@@ -32,6 +33,8 @@ apps/desktop/
 │   └── converters/           # DBeaver exporter + future third-party importers
 ├── src-core/                 # deterministic comparison/filter/risk logic
 │   ├── engine.ts             # Engine registry: default ports, labels, cross-engine guard, formatter language
+│   ├── metadata-types.ts     # pure DatabaseMetadata/MetadataSnapshot types shared by core/main/renderer
+│   ├── snapshot.ts           # P1-2 SchemaSnapshot schema/parse/serialize/CompareSource helpers
 │   ├── dialects/             # sql.ts (dialect helpers), postgres-table.ts, postgres-routine.ts
 │   ├── types.ts              # cross-process domain contracts
 │   ├── diff.ts               # ported structural diff semantics

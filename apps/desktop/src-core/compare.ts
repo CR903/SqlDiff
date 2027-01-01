@@ -4,7 +4,7 @@
 // changeType 经 classify 判定，risk/explain/rollback 经本地规则引擎填充。
 // 导出排序 DROP(0) -> CREATE(1) -> CHANGE(2)，同级按对象类型+对象名稳定排序（末级按 id，含 :s<n> 序号）。
 
-import type { DatabaseMetadata } from '../src-main/metadata';
+import type { DatabaseMetadata } from './metadata-types';
 import type { ChangeType, CompareResult, CompareStats, DiffItem, ObjectType } from './types';
 import { aspectOf, classify } from './classify';
 import { diffProcedure, diffTable, splitStatements, type RoutineKind } from './diff';

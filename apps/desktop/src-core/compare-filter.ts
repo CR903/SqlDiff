@@ -3,7 +3,7 @@
 // 从 src-main/compare-run.ts 剥离出来，避免渲染进程打包时把
 // node:crypto / mysql2 / ssh2 链带进浏览器 bundle（Vite externalized 报错）。
 
-import type { DatabaseMetadata } from '../src-main/metadata';
+import type { DatabaseMetadata } from './metadata-types';
 import { verbOf } from './classify';
 import { sortDiffItems } from './compare';
 import type {

@@ -24,6 +24,12 @@ There is no HTTP error response. Main-process failures reject the `ipcRenderer.i
 - PG connection failures map to readable codes/messages (`PG_AUTH`, `PG_DATABASE_NOT_FOUND`, `PG_TIMEOUT`, `PG_CONNECT`) with passwords redacted; PG metadata partial failures become `CoverageSkip` entries, not thrown comparison failures.
 - Invalid `engine` on node create/update/import → readable `nodes: engine 仅支持 mysql/mariadb/postgres`; legacy missing engine resolves mysql. See [Multi-Engine Contract](./engines.md).
 
+## Snapshot Errors (P1-2)
+
+- Snapshot parse errors: unknown `kind`/missing metadata/invalid engine/invalid source → readable error; `version > 1` → 「快照版本过高（vN），请升级 SqlDiff」; sensitive fields (`password`/`privateKey`/`passphrase`/`token`/`secret*`/`connectionString` etc.) rejected by parser.
+- Storage: invalid snapshot id/path chars rejected before filesystem; corrupt/higher-version files are skipped in `list` with `corruptCount` and never overwritten; `import` id conflict assigns a new id preserving existing file; capture/rename/remove failures leave no partial writes.
+- Compare gates (renderer + main): snapshot + data scope → 「快照对比暂不支持数据对比，请选择仅结构场景或改用实时节点」; cross-engine uses P1-1 message; snapshot comparison Preflight blocked before IPC with disabled button/tooltip. See [Schema Snapshot & Source Contract](./snapshot.md).
+
 ## Validation Before Side Effects
 
 - Validate at the main-process boundary. `assertNonEmpty`, `normalizePort`, and `buildNodeMeta` in `src-main/main.ts` normalize node input before writing metadata or secrets.

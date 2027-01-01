@@ -817,3 +817,28 @@ button.data-status-row:disabled { opacity: 0.45; cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) {
   .update-spin { animation: none !important; }
 }
+
+/* P1-2 离线 Schema 快照：槽来源切换 + 快照管理弹窗 */
+.slot-head { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; }
+.slot-kind-select { background: var(--bg-input); border: 1px solid var(--border-control); border-radius: 6px; color: var(--text-muted); font-size: 10px; padding: 1px 4px; outline: none; cursor: pointer; }
+.slot-kind-select:focus { border-color: var(--accent); }
+.slot-snapshot-manage { margin-top: 6px; font-size: 11px; }
+.modal.snapshot-modal { width: 840px; }
+.snapshot-create-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.snapshot-field { display: flex; flex-direction: column; gap: 4px; flex: 0 1 170px; min-width: 140px; font-size: 11px; color: var(--text-muted); }
+.snapshot-field-grow { flex: 1 1 200px; }
+.snapshot-field .slot-select { margin-top: 0; }
+.snapshot-create-btn { flex: none; height: 34px; }
+.snapshot-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; }
+.snapshot-tools-right { display: inline-flex; align-items: center; gap: 6px; }
+.snapshot-count { margin: 0; }
+.snapshot-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; padding-right: 2px; }
+.snapshot-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-input); }
+.snapshot-row-main { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 3px; }
+.snapshot-row-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.snapshot-name { font-size: 13px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.snapshot-row-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: 11px; color: var(--text-dim); }
+.snapshot-row-actions { flex: none; display: inline-flex; gap: 4px; }
+.snapshot-rename-input { min-width: 200px; padding: 5px 8px; font-size: 12px; }
+.snapshot-empty { padding: 18px 8px; border: 1px dashed var(--border-control); border-radius: 8px; }
+.snapshot-dup-hint { font-size: 10px; color: var(--warning-text); }

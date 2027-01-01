@@ -21,9 +21,18 @@ import {
 } from '../src-core/engine';
 import type { NodeCreateInput, NodeUpdateInput, NodesImportResult } from './preload';
 import { runCompareRequest } from './compare-run';
+import {
+  captureSnapshot,
+  getSnapshot,
+  importSnapshot,
+  listSnapshots,
+  removeSnapshot,
+  renameSnapshot,
+} from './snapshots';
 import { runPreflight, type PreflightRequest } from './preflight-run';
 import { format as formatSql } from 'sql-formatter';
 import type { CompareRequest } from '../src-core/types';
+import type { SnapshotCaptureInput } from '../src-core/snapshot';
 import {
   appendHistory,
   clearHistory,
@@ -427,11 +436,25 @@ function registerHistoryIpc(): void {
   });
 }
 
+function registerSnapshotsIpc(): void {
+  ipcMain.handle('snapshots.list', () => listSnapshots(getContext()));
+  ipcMain.handle('snapshots.get', (_event, id: string) => getSnapshot(getContext(), id));
+  ipcMain.handle('snapshots.capture', (_event, input: unknown) =>
+    captureSnapshot(getContext(), (input ?? {}) as SnapshotCaptureInput),
+  );
+  ipcMain.handle('snapshots.rename', (_event, id: string, name: unknown) =>
+    renameSnapshot(getContext(), id, name),
+  );
+  ipcMain.handle('snapshots.delete', (_event, id: string) => removeSnapshot(getContext(), id));
+  ipcMain.handle('snapshots.import', (_event, doc: unknown) => importSnapshot(getContext(), doc));
+}
+
 function registerIpc(): void {
   registerNodesIpc();
   registerHistoryIpc();
   registerSyncIpc();
   registerUpdateIpc();
+  registerSnapshotsIpc();
   // 审查报告 manifest 头部需要应用版本（renderer 无法直接读 package.json）。
   ipcMain.handle('app.version', () => app.getVersion());
   // 外部链接（关于页 GitHub / Issues 等）：白名单校验通过才触发 shell.openExternal；非法返回 false。

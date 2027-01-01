@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type {
   CompareRequest,
+  CompareSource,
   CompareStats,
   CompareVisibility,
   ConnTestResult,
@@ -15,10 +16,24 @@ import type {
   SecretBundle,
   StructureCoverage,
 } from '../src-core/types';
+import type {
+  SchemaSnapshot,
+  SnapshotCaptureInput,
+  SnapshotMeta,
+} from '../src-core/snapshot';
+import {
+  SNAPSHOT_NO_DATA_MESSAGE,
+  compareSourceOfSlot,
+  requestHasSnapshot,
+  serializeSnapshot,
+  snapshotLabel,
+  snapshotMetaOf,
+  type CompareSlotKind,
+} from '../src-core/snapshot';
 import type { PreflightReport } from '../src-core/preflight-types';
 import { getSummary } from '../src-core/preflight';
 import { sanitizeIpcError } from '../src-core/ipc-error';
-import { crossEngineMessage, isSameEngine, resolveEngine } from '../src-core/engine';
+import { crossEngineMessage, isSameEngine, resolveEngine, type Engine } from '../src-core/engine';
 import {
   DEFAULT_NODE_GROUP,
   attachGroupsToExportDoc,
@@ -298,9 +313,19 @@ interface DesktopState {
   history: HistoryEntry[];
   leftTab: LeftTab;
   nodeKeyword: string;
-  /** 对比槽 A/B（存节点 id） */
+  /** 对比槽 A/B（存节点 id；节点来源路径保持原语义） */
   slotA: string | null;
   slotB: string | null;
+  /** A/B 槽来源类型（node=实时节点 / snapshot=离线快照）与快照 id。 */
+  slotKindA: CompareSlotKind;
+  slotKindB: CompareSlotKind;
+  slotSnapA: string | null;
+  slotSnapB: string | null;
+  /** 离线 Schema 快照列表轻量 meta（主进程 IPC；仅内存缓存，不进 localStorage）。 */
+  snapshots: SnapshotMeta[];
+  /** 损坏/高版本导致无法列出的快照文件数（列表返回；列表为空时给提示）。 */
+  snapshotsCorruptCount: number;
+  snapshotsLoading: boolean;
   /** 场景配置（可增删改；localStorage 持久化，仅名称/规则，无秘密）。 */
   scenarios: Scenario[];
   /** 当前选中的场景 id（多选；驱动下一次对比范围与场景勾选）。 */
@@ -370,6 +395,18 @@ interface DesktopState {
   setSlot: (which: SlotId, id: string | null) => void;
   swapSlots: () => void;
   clearSlots: () => void;
+  /** 切换 A/B 槽来源类型（节点 / 快照）；另一侧保持不变。 */
+  setSlotKind: (which: SlotId, kind: CompareSlotKind) => void;
+  /** 选择快照作为 A/B 来源（同时切到 snapshot 模式）。 */
+  setSlotSnapshot: (which: SlotId, id: string | null) => void;
+  /** 刷新快照列表（IPC；预览模式无后端时静默保持空列表）。 */
+  refreshSnapshots: () => Promise<void>;
+  createSnapshot: (input: SnapshotCaptureInput) => Promise<SchemaSnapshot>;
+  renameSnapshot: (id: string, name: string) => Promise<SchemaSnapshot>;
+  removeSnapshot: (id: string) => Promise<boolean>;
+  importSnapshotDoc: (doc: unknown) => Promise<SchemaSnapshot>;
+  /** 读取完整快照并序列化为导出 JSON（走 IPC get；不含任何秘密）。 */
+  exportSnapshotJson: (id: string) => Promise<string>;
   /** 场景选择开关（多选；写 localStorage）。 */
   toggleScenarioSelected: (id: string) => void;
   setSelectedScenarioIds: (ids: string[]) => void;
@@ -565,6 +602,13 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
   nodeKeyword: '',
   slotA: null,
   slotB: null,
+  slotKindA: 'node',
+  slotKindB: 'node',
+  slotSnapA: null,
+  slotSnapB: null,
+  snapshots: [],
+  snapshotsCorruptCount: 0,
+  snapshotsLoading: false,
   scenarios: initialScenarios,
   selectedScenarioIds: initialSelectedScenarioIds,
   comparedScenarioIds: [],
@@ -603,32 +647,163 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
   setNodeKeyword: (kw) => set({ nodeKeyword: kw }),
   assignNode: (id) =>
     set((s) => {
-      const next = !s.slotA
-        ? { slotA: id }
-        : !s.slotB
-          ? { slotB: id }
-          : s.slotA === id
+      const hasA = s.slotKindA === 'node' ? !!s.slotA : !!s.slotSnapA;
+      const hasB = s.slotKindB === 'node' ? !!s.slotB : !!s.slotSnapB;
+      const next: Partial<DesktopState> = !hasA
+        ? { slotA: id, slotKindA: 'node' }
+        : !hasB
+          ? { slotB: id, slotKindB: 'node' }
+          : s.slotKindA === 'node' && s.slotA === id
             ? {}
-            : { slotB: id };
+            : { slotB: id, slotKindB: 'node' };
+      const kindA = next.slotKindA ?? s.slotKindA;
+      const kindB = next.slotKindB ?? s.slotKindB;
       const aId = next.slotA !== undefined ? next.slotA : s.slotA;
       const bId = next.slotB !== undefined ? next.slotB : s.slotB;
-      writeLastCombo(aId ?? null, bId ?? null);
+      // 只有节点来源才写入上次组合；快照槽不携带节点 id（不把被隐藏的旧节点误记成组合）。
+      writeLastCombo(
+        kindA === 'node' ? (aId ?? null) : null,
+        kindB === 'node' ? (bId ?? null) : null,
+      );
       return next;
     }),
   setSlot: (which, id) =>
     set((s) => {
-      const next = which === 'A' ? { slotA: id } : { slotB: id };
-      writeLastCombo(which === 'A' ? id : s.slotA, which === 'B' ? id : s.slotB);
+      const next: Partial<DesktopState> =
+        which === 'A'
+          ? { slotA: id, slotKindA: 'node' }
+          : { slotB: id, slotKindB: 'node' };
+      const aId = which === 'A' ? id : s.slotKindA === 'node' ? s.slotA : null;
+      const bId = which === 'B' ? id : s.slotKindB === 'node' ? s.slotB : null;
+      writeLastCombo(aId, bId);
       return next;
     }),
   swapSlots: () =>
     set((s) => {
-      writeLastCombo(s.slotB, s.slotA);
-      return { slotA: s.slotB, slotB: s.slotA };
+      writeLastCombo(
+        s.slotKindB === 'node' ? s.slotB : null,
+        s.slotKindA === 'node' ? s.slotA : null,
+      );
+      return {
+        slotA: s.slotB,
+        slotB: s.slotA,
+        slotSnapA: s.slotSnapB,
+        slotSnapB: s.slotSnapA,
+        slotKindA: s.slotKindB,
+        slotKindB: s.slotKindA,
+      };
     }),
   clearSlots: () => {
     writeLastCombo(null, null);
-    set({ slotA: null, slotB: null });
+    set({
+      slotA: null,
+      slotB: null,
+      slotKindA: 'node',
+      slotKindB: 'node',
+      slotSnapA: null,
+      slotSnapB: null,
+    });
+  },
+  setSlotKind: (which, kind) =>
+    set(which === 'A' ? { slotKindA: kind } : { slotKindB: kind }),
+  setSlotSnapshot: (which, id) =>
+    set(
+      which === 'A'
+        ? { slotKindA: 'snapshot' as CompareSlotKind, slotSnapA: id }
+        : { slotKindB: 'snapshot' as CompareSlotKind, slotSnapB: id },
+    ),
+
+  refreshSnapshots: async () => {
+    const api = getIpc();
+    if (!api?.snapshots) return;
+    set({ snapshotsLoading: true });
+    try {
+      const res = await api.snapshots.list();
+      const items = Array.isArray(res?.items) ? res.items : [];
+      const corruptCount = typeof res?.corruptCount === 'number' ? res.corruptCount : 0;
+      set({ snapshots: items, snapshotsCorruptCount: corruptCount });
+    } catch {
+      // 后端不可用保留当前缓存列表（预览模式为空列表）。
+    } finally {
+      set({ snapshotsLoading: false });
+    }
+  },
+
+  createSnapshot: async (input) => {
+    const api = getIpc();
+    if (!api?.snapshots) {
+      throw new Error('当前为预览模式（无主进程），请在 Electron 中创建快照');
+    }
+    try {
+      const created = await api.snapshots.capture(input);
+      await get().refreshSnapshots();
+      return created;
+    } catch (err) {
+      throw new Error(sanitizeIpcError(err));
+    }
+  },
+
+  renameSnapshot: async (id, name) => {
+    const api = getIpc();
+    if (!api?.snapshots) {
+      throw new Error('当前为预览模式（无主进程），请在 Electron 中重命名快照');
+    }
+    try {
+      const updated = await api.snapshots.rename(id, name);
+      const meta = snapshotMetaOf(updated);
+      set((s) => ({
+        snapshots: s.snapshots.map((m) => (m.id === updated.id ? meta : m)),
+      }));
+      return updated;
+    } catch (err) {
+      throw new Error(sanitizeIpcError(err));
+    }
+  },
+
+  removeSnapshot: async (id) => {
+    const api = getIpc();
+    if (!api?.snapshots) {
+      throw new Error('当前为预览模式（无主进程），请在 Electron 中删除快照');
+    }
+    try {
+      const ok = await api.snapshots.remove(id);
+      if (!ok) return false;
+      set((s) => ({
+        snapshots: s.snapshots.filter((m) => m.id !== id),
+        slotSnapA: s.slotSnapA === id ? null : s.slotSnapA,
+        slotSnapB: s.slotSnapB === id ? null : s.slotSnapB,
+      }));
+      return true;
+    } catch (err) {
+      throw new Error(sanitizeIpcError(err));
+    }
+  },
+
+  importSnapshotDoc: async (doc) => {
+    const api = getIpc();
+    if (!api?.snapshots) {
+      throw new Error('当前为预览模式（无主进程），请在 Electron 中导入快照');
+    }
+    try {
+      const imported = await api.snapshots.import(doc);
+      await get().refreshSnapshots();
+      return imported;
+    } catch (err) {
+      throw new Error(sanitizeIpcError(err));
+    }
+  },
+
+  exportSnapshotJson: async (id) => {
+    const api = getIpc();
+    if (!api?.snapshots) {
+      throw new Error('当前为预览模式（无主进程），请在 Electron 中导出快照');
+    }
+    try {
+      const snapshot = await api.snapshots.get(id);
+      return serializeSnapshot(snapshot);
+    } catch (err) {
+      throw new Error(sanitizeIpcError(err));
+    }
   },
   toggleScenarioSelected: (id) => {
     set((s) => {
@@ -779,13 +954,19 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       set({ toast: '当前为预览模式（无主进程），请在 Electron 中运行以载入表清单' });
       return;
     }
-    if (!s.slotA || !s.slotB) {
-      set({ toast: '请先在 A / B 槽各放入一个节点' });
+    const sourceA = compareSourceOfSlot(s.slotKindA, s.slotA, s.slotSnapA);
+    const sourceB = compareSourceOfSlot(s.slotKindB, s.slotB, s.slotSnapB);
+    if (!sourceA || !sourceB) {
+      set({ toast: '请先在 A / B 槽各放入一个节点或快照' });
+      return;
+    }
+    if (sourceA.kind === 'snapshot' || sourceB.kind === 'snapshot') {
+      set({ toast: SNAPSHOT_NO_DATA_MESSAGE });
       return;
     }
     set({ dataListsLoading: true });
     try {
-      const lists = await api.data.tables(s.slotA, s.slotB);
+      const lists = await api.data.tables(sourceA.nodeId, sourceB.nodeId);
       const inB = new Set(lists.b);
       const auto = lists.a.filter((t) => inB.has(t)).map((t) => ({ a: t, b: t }));
       set({
@@ -1148,27 +1329,37 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
   runCompare: async () => {
     const s = get();
     if (s.comparing) return;
-    if (!s.slotA || !s.slotB) {
-      set({ toast: '请先在 A / B 槽各放入一个节点（拖拽或下拉选择）' });
+    const sourceA = compareSourceOfSlot(s.slotKindA, s.slotA, s.slotSnapA);
+    const sourceB = compareSourceOfSlot(s.slotKindB, s.slotB, s.slotSnapB);
+    if (!sourceA || !sourceB) {
+      set({ toast: '请先在 A / B 槽各放入一个节点或快照' });
       return;
     }
-    const selectedNodeA = s.nodes.find((n) => n.id === s.slotA);
-    const selectedNodeB = s.nodes.find((n) => n.id === s.slotB);
-    if (
-      selectedNodeA &&
-      selectedNodeB &&
-      !isSameEngine(resolveEngine(selectedNodeA), resolveEngine(selectedNodeB))
-    ) {
+    const engineOfSource = (src: CompareSource): Engine | null => {
+      if (src.kind === 'node') {
+        const n = s.nodes.find((x) => x.id === src.nodeId);
+        return n ? resolveEngine(n) : null;
+      }
+      const meta = s.snapshots.find((m) => m.id === src.snapshotId);
+      return meta ? meta.engine : null;
+    };
+    const engineA = engineOfSource(sourceA);
+    const engineB = engineOfSource(sourceB);
+    if (engineA && engineB && !isSameEngine(engineA, engineB)) {
       // 跨引擎拒绝：renderer 侧先行拦截（不发起 IPC / 不进入 comparing）；主进程 compare.run 同样校验。
-      set({
-        toast: crossEngineMessage(resolveEngine(selectedNodeA), resolveEngine(selectedNodeB)),
-      });
+      set({ toast: crossEngineMessage(engineA, engineB) });
       return;
     }
-    const { slotA, slotB, tableFilter, dataPairs, confirmDataThreshold } = s;
+    const { tableFilter, dataPairs, confirmDataThreshold } = s;
     const { scopes, includeData } = requiredScopesForScenarios(s.scenarios, s.selectedScenarioIds);
     if (s.selectedScenarioIds.length === 0 || (scopes.length === 0 && !includeData)) {
       set({ toast: '请至少选择一个场景（且场景含规则）再对比' });
+      return;
+    }
+    const usesSnapshot = sourceA.kind === 'snapshot' || sourceB.kind === 'snapshot';
+    if (includeData && usesSnapshot) {
+      // 快照不含行数据：明确拒绝（不假装无差异、不发起 IPC）；主进程同样校验。
+      set({ toast: SNAPSHOT_NO_DATA_MESSAGE });
       return;
     }
     // 对比开始时冻结场景选择/规则：对比完成后切换勾选或编辑场景，不会把旧 items 套到新场景。
@@ -1177,9 +1368,17 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     const api = getIpc();
     const { dataBatchRows, dataThreshold, dataInsertBatch } = s;
     const nodes = s.nodes;
-    const aliasOf = (id: string | null): string =>
-      nodes.find((n) => n.id === id)?.alias ?? (id ?? '未选');
-    set({ comparing: true, progressPct: 8, progress: '连接 A / B …' });
+    const labelOfSource = (src: CompareSource): string => {
+      if (src.kind === 'node') return nodes.find((n) => n.id === src.nodeId)?.alias ?? src.nodeId;
+      const meta = s.snapshots.find((m) => m.id === src.snapshotId);
+      return meta ? snapshotLabel(meta) : `快照：${src.snapshotId}`;
+    };
+    const labelA = labelOfSource(sourceA);
+    const labelB = labelOfSource(sourceB);
+    const nodeIds = [sourceA, sourceB]
+      .filter((src): src is Extract<CompareSource, { kind: 'node' }> => src.kind === 'node')
+      .map((src) => src.nodeId);
+    set({ comparing: true, progressPct: 8, progress: usesSnapshot ? '读取快照 / 连接 …' : '连接 A / B …' });
     const tick = (pct: number, text: string): void => {
       set({ progressPct: pct, progress: text });
     };
@@ -1199,8 +1398,10 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
       if (api) {
         tick(30, '拉取元数据（information_schema + SHOW CREATE）…');
         const request: CompareRequest = {
-          aId: slotA,
-          bId: slotB,
+          aId: sourceA.kind === 'node' ? sourceA.nodeId : '',
+          bId: sourceB.kind === 'node' ? sourceB.nodeId : '',
+          aSource: sourceA,
+          bSource: sourceB,
           scopes: includeData ? [...scopes, 'data'] : scopes,
           tableFilter,
           includeData,
@@ -1240,18 +1441,19 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
           comparedScenarios: scenariosAtCompare,
           preflightResults: {},
           preflightRunningKey: null,
-          lastComboText: `${aliasOf(slotA)} → ${aliasOf(slotB)} · ${ranScopes} · ${new Date().toLocaleTimeString()} · ${result.stats.ALL} 条差异${dataNote}`,
+          lastComboText: `${labelA} → ${labelB} · ${ranScopes} · ${new Date().toLocaleTimeString()} · ${result.stats.ALL} 条差异${dataNote}`,
           toast: needConfirm
             ? '对比完成：部分大表超阈待确认，请二次确认后重跑'
             : `对比完成：发现 ${result.stats.ALL} 条差异${dataNote}`,
         });
         // 成功后刷新历史 + 本地使用频次（常用 Tab 排序依据），频次顺手持久化到主进程。
+        // 快照侧没有节点 id：仅对 node 来源递增频次。
         set((prev) => ({
           nodes: prev.nodes.map((n) =>
-            n.id === slotA || n.id === slotB ? { ...n, useCount: (n.useCount ?? 0) + 1 } : n,
+            nodeIds.includes(n.id) ? { ...n, useCount: (n.useCount ?? 0) + 1 } : n,
           ),
         }));
-        for (const id of [slotA, slotB]) {
+        for (const id of nodeIds) {
           const n = get().nodes.find((x) => x.id === id);
           if (n && api) {
             void api.nodes
@@ -1287,7 +1489,7 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
           comparedScenarios: scenariosAtCompare,
           preflightResults: {},
           preflightRunningKey: null,
-          lastComboText: `${aliasOf(slotA)} → ${aliasOf(slotB)} · 本地示例数据`,
+          lastComboText: `${labelA} → ${labelB} · 本地示例数据`,
           toast: `已用本地示例数据演示（${demo.stats.ALL} 条，数据对比需 Electron 后端）`,
         });
         return;
@@ -1306,7 +1508,7 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
         comparedScenarios: [],
         preflightResults: {},
         preflightRunningKey: null,
-        lastComboText: `${aliasOf(slotA)} → ${aliasOf(slotB)} · 对比失败`,
+        lastComboText: `${labelA} → ${labelB} · 对比失败`,
         toast: `后端对比失败：${clean}`,
       });
     } finally {
@@ -1346,6 +1548,11 @@ export const useDesktopStore = create<DesktopState>()((set, get) => ({
     const req = s.lastCompareRequest;
     if (!req) {
       set({ toast: '请先完成一次真实比较' });
+      return;
+    }
+    if (requestHasSnapshot(req)) {
+      // 快照对比不访问数据库、不产出 Preflight 报告（不能假装检查过）。
+      set({ toast: '快照对比不支持 Preflight，请改用实时节点对比' });
       return;
     }
     // v1 只处理表级 DDL；数据 / 视图 / 例程跳过（preflight-collect 侧也做了兜底）。

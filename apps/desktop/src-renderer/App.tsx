@@ -83,6 +83,15 @@ import { buildManifest, manifestFileNames, manifestToMarkdown, serializeManifest
 import { applySuggestedEdit, deriveSuggestedEdits, diffItemIdOfSuggestion, preflightFileNames, preflightToDetailMarkdown, preflightToExecutiveMarkdown, serializePreflight, getSummary, type SuggestedEdit } from '../src-core/preflight';
 import type { PreflightReport } from '../src-core/preflight-types';
 import { PreflightHistoryModal } from './preflight-history';
+import { SnapshotModal } from './snapshot-modal';
+import {
+  SNAPSHOT_NO_DATA_MESSAGE,
+  compareSourceOfSlot,
+  requestHasSnapshot,
+  snapshotLabel,
+  type CompareSlotKind,
+  type SnapshotMeta,
+} from '../src-core/snapshot';
 import type { DataTableLists, DBeaverExportResult, DatagripExportResult, NodeCreateInput, SqlDiffApi } from '../src-main/preload';
 import {
   buildExportText,
@@ -1038,24 +1047,38 @@ function NodeGroupModal({
 
 function Slot({
   which,
+  kind,
   nodeId,
+  snapshotId,
   nodes,
+  snapshots,
   group,
   onDropNode,
   onSelect,
+  onSetKind,
+  onSelectSnapshot,
+  onOpenSnapshots,
 }: {
   which: 'A' | 'B';
+  kind: CompareSlotKind;
   nodeId: string | null;
+  snapshotId: string | null;
   nodes: NodeMeta[];
+  snapshots: SnapshotMeta[];
   group: NodeGroup;
   onDropNode: (which: SlotId, id: string) => void;
   onSelect: (which: SlotId, id: string | null) => void;
+  onSetKind: (which: SlotId, kind: CompareSlotKind) => void;
+  onSelectSnapshot: (which: SlotId, id: string | null) => void;
+  onOpenSnapshots: () => void;
 }) {
-  const node = nodes.find((n) => n.id === nodeId) ?? null;
+  const node = kind === 'node' ? (nodes.find((n) => n.id === nodeId) ?? null) : null;
+  const snap = kind === 'snapshot' ? (snapshots.find((s) => s.id === snapshotId) ?? null) : null;
+  const filled = kind === 'node' ? !!node : !!snap;
   return (
     <div
-      className={node ? 'slot filled' : 'slot'}
-      style={node ? groupColorStyle(group.color) : undefined}
+      className={filled ? 'slot filled' : 'slot'}
+      style={filled ? groupColorStyle(group.color) : undefined}
       onDragOver={(e) => {
         e.preventDefault();
         e.dataTransfer.dropEffect = 'copy';
@@ -1066,39 +1089,98 @@ function Slot({
         if (id) onDropNode(which, id);
       }}
     >
-      <div className="slot-label">{which === 'A' ? 'SOURCE · A' : 'TARGET · B'}</div>
+      <div className="slot-head">
+        <div className="slot-label">{which === 'A' ? 'SOURCE · A' : 'TARGET · B'}</div>
+        <select
+          className="slot-kind-select"
+          value={kind}
+          aria-label={`${which} 侧来源类型`}
+          title="切换来源：实时节点或离线快照"
+          onChange={(e) => onSetKind(which, e.target.value as CompareSlotKind)}
+        >
+          <option value="node">节点</option>
+          <option value="snapshot">快照</option>
+        </select>
+      </div>
       <div className="slot-body">
-        {node ? (
+        {kind === 'node' ? (
+          node ? (
+            <>
+              <div className="slot-node">
+                {node.alias}
+                <span className="slot-node-engine">{engineLabel(resolveEngine(node))}</span>
+              </div>
+              <div className="slot-node-sub">
+                {node.host} · {node.database}
+              </div>
+              <div className="slot-group-badge">
+                <span className="node-group-swatch" />
+                {group.name}
+              </div>
+            </>
+          ) : (
+            '拖拽节点到此 / 下拉选择'
+          )
+        ) : snap ? (
           <>
             <div className="slot-node">
-              {node.alias}
-              <span className="slot-node-engine">{engineLabel(resolveEngine(node))}</span>
+              {snapshotLabel(snap)}
+              <span className="slot-node-engine">{engineLabel(snap.engine)}</span>
             </div>
             <div className="slot-node-sub">
-              {node.host} · {node.database}
+              {snap.source.nodeAlias ? `${snap.source.nodeAlias} · ` : ''}
+              {snap.source.database}
+              {snap.source.host ? ` · ${snap.source.host}` : ''}
             </div>
             <div className="slot-group-badge">
               <span className="node-group-swatch" />
-              {group.name}
+              离线快照 · {new Date(snap.createdAt).toLocaleDateString()}
             </div>
           </>
         ) : (
-          '拖拽节点到此 / 下拉选择'
+          '选择快照（可先在「管理快照」中创建）'
         )}
       </div>
-      <select
-        className="slot-select"
-        value={nodeId ?? ''}
-        onChange={(e) => onSelect(which, e.target.value ? e.target.value : null)}
-        title="下拉选择节点（二选一，可替代拖拽）"
-      >
-        <option value="">选择节点…</option>
-        {nodes.map((n) => (
-          <option key={n.id} value={n.id}>
-            {n.alias}（{n.database}）
-          </option>
-        ))}
-      </select>
+      {kind === 'node' ? (
+        <select
+          className="slot-select"
+          value={nodeId ?? ''}
+          onChange={(e) => onSelect(which, e.target.value ? e.target.value : null)}
+          title="下拉选择节点（二选一，可替代拖拽）"
+        >
+          <option value="">选择节点…</option>
+          {nodes.map((n) => (
+            <option key={n.id} value={n.id}>
+              {n.alias}（{n.database}）
+            </option>
+          ))}
+        </select>
+      ) : (
+        <>
+          <select
+            className="slot-select"
+            value={snapshotId ?? ''}
+            onChange={(e) => onSelectSnapshot(which, e.target.value ? e.target.value : null)}
+            aria-label={`${which} 侧快照选择`}
+            title="选择快照作为对比来源"
+          >
+            <option value="">选择快照…</option>
+            {snapshots.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}（{engineLabel(s.engine)}）
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="link-btn slot-snapshot-manage"
+            onClick={onOpenSnapshots}
+            title="打开 Schema 快照管理（创建 / 重命名 / 删除 / 导入导出）"
+          >
+            管理快照
+          </button>
+        </>
+      )}
     </div>
   );
 }
@@ -1157,9 +1239,14 @@ function ScenarioRulesPopover({
 
 function CompareSlots({
   nodes,
+  snapshots,
   groups,
   slotA,
   slotB,
+  slotKindA,
+  slotKindB,
+  slotSnapA,
+  slotSnapB,
   scenarios,
   selectedScenarioIds,
   tableFilter,
@@ -1172,6 +1259,9 @@ function CompareSlots({
   onSelect,
   onSwap,
   onClear,
+  onSetSlotKind,
+  onSetSlotSnapshot,
+  onOpenSnapshots,
   onToggleScenario,
   onManageScenarios,
   onTableFilter,
@@ -1180,9 +1270,14 @@ function CompareSlots({
   onToggleCollapsed,
 }: {
   nodes: NodeMeta[];
+  snapshots: SnapshotMeta[];
   groups: NodeGroup[];
   slotA: string | null;
   slotB: string | null;
+  slotKindA: CompareSlotKind;
+  slotKindB: CompareSlotKind;
+  slotSnapA: string | null;
+  slotSnapB: string | null;
   scenarios: Scenario[];
   selectedScenarioIds: string[];
   tableFilter: string;
@@ -1195,6 +1290,9 @@ function CompareSlots({
   onSelect: (which: SlotId, id: string | null) => void;
   onSwap: () => void;
   onClear: () => void;
+  onSetSlotKind: (which: SlotId, kind: CompareSlotKind) => void;
+  onSetSlotSnapshot: (which: SlotId, id: string | null) => void;
+  onOpenSnapshots: () => void;
   onToggleScenario: (id: string) => void;
   onManageScenarios: () => void;
   onTableFilter: (v: string) => void;
@@ -1205,14 +1303,25 @@ function CompareSlots({
   const enabledScenarios = scenarios.filter((s) => s.enabled);
   const selectedScenarios = enabledScenarios.filter((s) => selectedScenarioIds.includes(s.id));
   const hasRunnableRules = selectedScenarios.some((s) => s.rules.length > 0);
-  const canRun = !comparing && !!slotA && !!slotB && hasRunnableRules;
-  const nodeA = nodes.find((n) => n.id === slotA) ?? null;
-  const nodeB = nodes.find((n) => n.id === slotB) ?? null;
-  const aliasA = nodeA?.alias ?? '未选 A';
-  const aliasB = nodeB?.alias ?? '未选 B';
+  const sourceA = compareSourceOfSlot(slotKindA, slotA, slotSnapA);
+  const sourceB = compareSourceOfSlot(slotKindB, slotB, slotSnapB);
+  const canRun = !comparing && !!sourceA && !!sourceB && hasRunnableRules;
+  const nodeA = slotKindA === 'node' ? (nodes.find((n) => n.id === slotA) ?? null) : null;
+  const nodeB = slotKindB === 'node' ? (nodes.find((n) => n.id === slotB) ?? null) : null;
+  const snapA = slotKindA === 'snapshot' ? (snapshots.find((s) => s.id === slotSnapA) ?? null) : null;
+  const snapB = slotKindB === 'snapshot' ? (snapshots.find((s) => s.id === slotSnapB) ?? null) : null;
+  const engineA = sourceA ? (sourceA.kind === 'node' ? (nodeA ? resolveEngine(nodeA) : null) : (snapA?.engine ?? null)) : null;
+  const engineB = sourceB ? (sourceB.kind === 'node' ? (nodeB ? resolveEngine(nodeB) : null) : (snapB?.engine ?? null)) : null;
+  const aliasA = nodeA?.alias ?? (snapA ? snapshotLabel(snapA) : '未选 A');
+  const aliasB = nodeB?.alias ?? (snapB ? snapshotLabel(snapB) : '未选 B');
   const crossEngineMsg =
-    nodeA && nodeB && !isSameEngine(resolveEngine(nodeA), resolveEngine(nodeB))
-      ? crossEngineMessage(resolveEngine(nodeA), resolveEngine(nodeB))
+    engineA && engineB && !isSameEngine(engineA, engineB)
+      ? crossEngineMessage(engineA, engineB)
+      : null;
+  const { includeData } = requiredScopesForScenarios(scenarios, selectedScenarioIds);
+  const snapshotDataWarn =
+    includeData && (slotKindA === 'snapshot' || slotKindB === 'snapshot')
+      ? SNAPSHOT_NO_DATA_MESSAGE
       : null;
   const groupA = resolveNodeGroup(nodeA?.group, groups);
   const groupB = resolveNodeGroup(nodeB?.group, groups);
@@ -1226,7 +1335,20 @@ function CompareSlots({
       <div className="compare-body">
         <div className="compare-body-inner">
           <div className="slots">
-            <Slot which="A" nodeId={slotA} nodes={nodes} group={groupA} onDropNode={onDropNode} onSelect={onSelect} />
+            <Slot
+              which="A"
+              kind={slotKindA}
+              nodeId={slotA}
+              snapshotId={slotSnapA}
+              nodes={nodes}
+              snapshots={snapshots}
+              group={groupA}
+              onDropNode={onDropNode}
+              onSelect={onSelect}
+              onSetKind={onSetSlotKind}
+              onSelectSnapshot={onSetSlotSnapshot}
+              onOpenSnapshots={onOpenSnapshots}
+            />
             <div className="slot-actions">
               <button className="btn" title="交换 A/B（替代老 --reverse）" onClick={onSwap}>
                 <ArrowRightLeft size={14} aria-hidden="true" />
@@ -1237,7 +1359,20 @@ function CompareSlots({
                 清空
               </button>
             </div>
-            <Slot which="B" nodeId={slotB} nodes={nodes} group={groupB} onDropNode={onDropNode} onSelect={onSelect} />
+            <Slot
+              which="B"
+              kind={slotKindB}
+              nodeId={slotB}
+              snapshotId={slotSnapB}
+              nodes={nodes}
+              snapshots={snapshots}
+              group={groupB}
+              onDropNode={onDropNode}
+              onSelect={onSelect}
+              onSetKind={onSetSlotKind}
+              onSelectSnapshot={onSetSlotSnapshot}
+              onOpenSnapshots={onOpenSnapshots}
+            />
           </div>
           <div className="scenario-pick-row">
             <div className="scenario-pick-head">
@@ -1311,6 +1446,11 @@ function CompareSlots({
               {crossEngineMsg}
             </div>
           )}
+          {snapshotDataWarn && (
+            <div className="compare-engine-warn" role="alert">
+              {snapshotDataWarn}
+            </div>
+          )}
           {lastComboText && <div className="compare-meta">上次：{lastComboText}</div>}
         </div>
       </div>
@@ -1318,15 +1458,17 @@ function CompareSlots({
         <div className="compare-collapsed-summary" aria-live="polite">
           <div className="compare-collapsed-item">
             <span className="compare-collapsed-label">A</span>
-            {nodeA && <span className="node-group-swatch" style={{ background: normalizeGroupColor(groupA.color) }} />}
+            {(nodeA || snapA) && <span className="node-group-swatch" style={{ background: normalizeGroupColor(groupA.color) }} />}
             <span className="mono">{aliasA}</span>
             {nodeA && <span className="hint">{groupA.name} · {nodeA.host} · {nodeA.database}</span>}
+            {snapA && <span className="hint">离线快照 · {engineLabel(snapA.engine)} · {snapA.source.database}</span>}
           </div>
           <div className="compare-collapsed-item">
             <span className="compare-collapsed-label">B</span>
-            {nodeB && <span className="node-group-swatch" style={{ background: normalizeGroupColor(groupB.color) }} />}
+            {(nodeB || snapB) && <span className="node-group-swatch" style={{ background: normalizeGroupColor(groupB.color) }} />}
             <span className="mono">{aliasB}</span>
             {nodeB && <span className="hint">{groupB.name} · {nodeB.host} · {nodeB.database}</span>}
+            {snapB && <span className="hint">离线快照 · {engineLabel(snapB.engine)} · {snapB.source.database}</span>}
           </div>
           <div className="compare-collapsed-item">
             <span className="compare-collapsed-label">场景 {selectedScenarios.length}/{enabledScenarios.length}</span>
@@ -1689,6 +1831,7 @@ function cardPreflightDisabledReason(
 ): string | null {
   if (resultSource !== 'real') return 'demo 结果不可运行 Preflight';
   if (lastCompareRequest == null) return '请先完成一次真实比较';
+  if (requestHasSnapshot(lastCompareRequest)) return '快照对比不支持 Preflight';
   if (comparing) return '对比中不可运行 Preflight';
   if (preflightRunningKey != null) return 'Preflight 运行中…';
   if (!card.items.some((it) => it.objectType === 'table')) return 'Preflight 仅支持表级 DDL';
@@ -3407,6 +3550,11 @@ export default function App() {
   const nodesLoading = useDesktopStore((s) => s.nodesLoading);
   const slotA = useDesktopStore((s) => s.slotA);
   const slotB = useDesktopStore((s) => s.slotB);
+  const slotKindA = useDesktopStore((s) => s.slotKindA);
+  const slotKindB = useDesktopStore((s) => s.slotKindB);
+  const slotSnapA = useDesktopStore((s) => s.slotSnapA);
+  const slotSnapB = useDesktopStore((s) => s.slotSnapB);
+  const snapshots = useDesktopStore((s) => s.snapshots);
   const scenarios = useDesktopStore((s) => s.scenarios);
   const selectedScenarioIds = useDesktopStore((s) => s.selectedScenarioIds);
   const comparedScenarioIds = useDesktopStore((s) => s.comparedScenarioIds);
@@ -3441,6 +3589,9 @@ export default function App() {
   const setSlot = useDesktopStore((s) => s.setSlot);
   const swapSlots = useDesktopStore((s) => s.swapSlots);
   const clearSlots = useDesktopStore((s) => s.clearSlots);
+  const setSlotKind = useDesktopStore((s) => s.setSlotKind);
+  const setSlotSnapshot = useDesktopStore((s) => s.setSlotSnapshot);
+  const refreshSnapshots = useDesktopStore((s) => s.refreshSnapshots);
   const toggleScenarioSelected = useDesktopStore((s) => s.toggleScenarioSelected);
   const saveScenario = useDesktopStore((s) => s.saveScenario);
   const setScenarioEnabled = useDesktopStore((s) => s.setScenarioEnabled);
@@ -3487,6 +3638,7 @@ export default function App() {
   // 节点管理本地状态：表单 Modal + 导出 Modal（DBeaver/DataGrip）+ 老串导入 Modal + 单卡测试延迟。
   const [nodeModal, setNodeModal] = useState<{ editingId: string | null } | null>(null);
   const [groupModalOpen, setGroupModalOpen] = useState(false);
+  const [snapshotModalOpen, setSnapshotModalOpen] = useState(false);
   const [exportTarget, setExportTarget] = useState<NodeExportTarget | null>(null);
   const [legacyImportOpen, setLegacyImportOpen] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -3519,6 +3671,7 @@ export default function App() {
   useEffect(() => {
     void refreshNodes().catch(() => undefined);
     void refreshHistory().catch(() => undefined);
+    void refreshSnapshots().catch(() => undefined);
   }, []);
 
   // 配置同步：读取状态 + 订阅主进程状态推送；启动 2s 后若已配置且 autoSync 触发一次双向同步。
@@ -3635,8 +3788,10 @@ export default function App() {
   useEffect(() => {
     if (fullscreenCardKey && !fullscreenCard) setFullscreenCardKey(null);
   }, [fullscreenCardKey, fullscreenCard]);
-  const groupA = resolveNodeGroup(nodes.find((n) => n.id === slotA)?.group, nodeGroups);
-  const groupB = resolveNodeGroup(nodes.find((n) => n.id === slotB)?.group, nodeGroups);
+  const nodeA = slotKindA === 'node' ? (nodes.find((n) => n.id === slotA) ?? null) : null;
+  const nodeB = slotKindB === 'node' ? (nodes.find((n) => n.id === slotB) ?? null) : null;
+  const groupA = resolveNodeGroup(nodeA?.group, nodeGroups);
+  const groupB = resolveNodeGroup(nodeB?.group, nodeGroups);
   const scenarioSelectionChanged = useMemo(() => {
     if (resultSource == null) return false;
     if (selectedScenarioIds.length !== comparedScenarioIds.length) return true;
@@ -3653,23 +3808,47 @@ export default function App() {
     [dataStatus],
   );
 
-  const aliasOf = (id: string | null): string =>
-    nodes.find((n) => n.id === id)?.alias ?? 'db';
+  // 当前 A/B 来源标签（节点别名或「快照：name」），任务卡/审查报告/历史展示共用。
+  const sourceLabelOf = (which: SlotId): string => {
+    const kind = which === 'A' ? slotKindA : slotKindB;
+    if (kind === 'node') {
+      const id = which === 'A' ? slotA : slotB;
+      return nodes.find((n) => n.id === id)?.alias ?? 'db';
+    }
+    const snapId = which === 'A' ? slotSnapA : slotSnapB;
+    const meta = snapshots.find((s) => s.id === snapId);
+    return meta ? snapshotLabel(meta) : snapId ? `快照：${snapId}` : '快照未选';
+  };
 
-  // SQL 格式化方言：优先取上次真实比较的目标节点（B）引擎，否则取当前 B 槽节点。
-  const compareEngine: Engine = lastCompareRequest
-    ? resolveEngine(nodes.find((n) => n.id === lastCompareRequest.bId))
-    : resolveEngine(nodes.find((n) => n.id === slotB));
+  // SQL 格式化方言：优先取上次真实比较的目标侧引擎（快照取快照 engine），否则取当前 B 槽来源引擎。
+  const compareEngine: Engine = (() => {
+    const req = lastCompareRequest;
+    if (req) {
+      const bSource = req.bSource;
+      if (bSource?.kind === 'snapshot') {
+        return snapshots.find((s) => s.id === bSource.snapshotId)?.engine ?? DEFAULT_ENGINE;
+      }
+      const bNodeId = bSource?.kind === 'node' ? bSource.nodeId : req.bId;
+      const node = nodes.find((n) => n.id === bNodeId);
+      if (node) return resolveEngine(node);
+    }
+    if (slotKindB === 'node') return resolveEngine(nodes.find((n) => n.id === slotB));
+    const meta = snapshots.find((s) => s.id === slotSnapB);
+    return meta?.engine ?? DEFAULT_ENGINE;
+  })();
 
   const restoreHistory = (entry: HistoryEntry): void => {
-    if (entry.aId && entry.bId) {
-      const ids = new Set(nodes.map((n) => n.id));
-      if (ids.has(entry.aId) && ids.has(entry.bId)) {
-        setSlot('A', entry.aId);
-        setSlot('B', entry.bId);
-        setToast(`已恢复组合：${entry.aAlias} → ${entry.bAlias}`);
-        return;
-      }
+    if (!entry.aId || !entry.bId) {
+      // 快照对比等条目按设计不写节点 id，只能展示不能恢复。
+      setToast('该历史条目不包含节点组合（如快照对比），仅展示');
+      return;
+    }
+    const ids = new Set(nodes.map((n) => n.id));
+    if (ids.has(entry.aId) && ids.has(entry.bId)) {
+      setSlot('A', entry.aId);
+      setSlot('B', entry.bId);
+      setToast(`已恢复组合：${entry.aAlias} → ${entry.bAlias}`);
+      return;
     }
     setToast('该历史条目的节点已不存在，仅展示');
   };
@@ -3898,8 +4077,8 @@ export default function App() {
       const manifest = buildManifest({
         result,
         request: lastCompareRequest,
-        aAlias: aliasOf(slotA),
-        bAlias: aliasOf(slotB),
+        aAlias: sourceLabelOf('A'),
+        bAlias: sourceLabelOf('B'),
         appVersion,
       });
       setReviewPreview({
@@ -3952,6 +4131,7 @@ export default function App() {
         nodes={nodes}
         nodesLoading={nodesLoading}
         onOpenGroups={() => setGroupModalOpen(true)}
+        onOpenSnapshots={() => setSnapshotModalOpen(true)}
         onNewNode={() => setNodeModal({ editingId: null })}
         onImportFile={handleImportFile}
         onImportLegacy={handleImportLegacy}
@@ -3995,9 +4175,14 @@ export default function App() {
         <section className="pane-center">
           <CompareSlots
             nodes={nodes}
+            snapshots={snapshots}
             groups={nodeGroups}
             slotA={slotA}
             slotB={slotB}
+            slotKindA={slotKindA}
+            slotKindB={slotKindB}
+            slotSnapA={slotSnapA}
+            slotSnapB={slotSnapB}
             scenarios={scenarios}
             selectedScenarioIds={selectedScenarioIds}
             tableFilter={tableFilter}
@@ -4013,6 +4198,9 @@ export default function App() {
               setToast('已交换 A ⇄ B（等价老 --reverse）');
             }}
             onClear={clearSlots}
+            onSetSlotKind={setSlotKind}
+            onSetSlotSnapshot={setSlotSnapshot}
+            onOpenSnapshots={() => setSnapshotModalOpen(true)}
             onToggleScenario={toggleScenarioSelected}
             onManageScenarios={() => setScenarioModalOpen(true)}
             onTableFilter={setTableFilter}
@@ -4128,8 +4316,8 @@ export default function App() {
               preflightResults={preflightResults}
               preflightRunningKey={preflightRunningKey}
               overrides={suggestedSqlOverrides}
-              aName={aliasOf(slotA)}
-              bName={aliasOf(slotB)}
+              aName={sourceLabelOf('A')}
+              bName={sourceLabelOf('B')}
               aGroup={groupA}
               bGroup={groupB}
               engine={compareEngine}
@@ -4209,6 +4397,9 @@ export default function App() {
           onToast={setToast}
         />
       )}
+      {snapshotModalOpen && (
+        <SnapshotModal onClose={() => setSnapshotModalOpen(false)} onToast={setToast} />
+      )}
       {nodeModal && (
         <NodeModal
           editing={nodeModal.editingId ? (nodes.find((n) => n.id === nodeModal.editingId) ?? null) : null}
@@ -4275,8 +4466,8 @@ export default function App() {
       {fullscreenCard && (
         <TaskCardFullscreenModal
           card={fullscreenCard}
-          aName={aliasOf(slotA)}
-          bName={aliasOf(slotB)}
+          aName={sourceLabelOf('A')}
+          bName={sourceLabelOf('B')}
           aGroup={groupA}
           bGroup={groupB}
           engine={compareEngine}

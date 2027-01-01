@@ -10,6 +10,11 @@ import type {
   SshConfig,
 } from '../src-core/types';
 import type { Engine } from '../src-core/engine';
+import type {
+  SchemaSnapshot,
+  SnapshotCaptureInput,
+  SnapshotListResult,
+} from '../src-core/snapshot';
 import type { DBeaverExportResult } from './converters/dbeaver';
 import type { DatagripExportResult } from './converters/datagrip';
 import type { PreflightExportResult, PreflightRequest } from './preflight-run';
@@ -30,6 +35,13 @@ import type {
   UpdateSnapshot,
 } from './update-manager';
 
+export type {
+  SchemaSnapshot,
+  SnapshotCaptureInput,
+  SnapshotListResult,
+  SnapshotMeta,
+  SnapshotSourceInfo,
+} from '../src-core/snapshot';
 export type { DBeaverExportResult } from './converters/dbeaver';
 export type { DatagripExportResult } from './converters/datagrip';
 export type { PreflightExportResult, PreflightRequest } from './preflight-run';
@@ -164,6 +176,18 @@ export interface SqlDiffApi {
     /** A/B 表清单（表映射下拉选项）。 */
     tables: (aId: string, bId: string) => Promise<DataTableLists>;
   };
+  /**
+   * P1-2 离线 Schema 快照：本地 `userData/snapshots/` 持久化（无秘密，不自动上传）。
+   * list 返回轻量 meta + 损坏文件计数；get 返回完整快照；import 不覆盖现有快照。
+   */
+  snapshots: {
+    list: () => Promise<SnapshotListResult>;
+    get: (id: string) => Promise<SchemaSnapshot>;
+    capture: (input: SnapshotCaptureInput) => Promise<SchemaSnapshot>;
+    rename: (id: string, name: string) => Promise<SchemaSnapshot>;
+    remove: (id: string) => Promise<boolean>;
+    import: (doc: unknown) => Promise<SchemaSnapshot>;
+  };
   sql: {
     format: (sql: string, engine?: Engine) => Promise<string>;
     copy: (text: string) => Promise<boolean>;
@@ -261,6 +285,16 @@ const api: SqlDiffApi = {
   data: {
     tables: (aId: string, bId: string) =>
       ipcRenderer.invoke('data.tables', aId, bId) as Promise<DataTableLists>,
+  },
+  snapshots: {
+    list: () => ipcRenderer.invoke('snapshots.list') as Promise<SnapshotListResult>,
+    get: (id: string) => ipcRenderer.invoke('snapshots.get', id) as Promise<SchemaSnapshot>,
+    capture: (input: SnapshotCaptureInput) =>
+      ipcRenderer.invoke('snapshots.capture', input) as Promise<SchemaSnapshot>,
+    rename: (id: string, name: string) =>
+      ipcRenderer.invoke('snapshots.rename', id, name) as Promise<SchemaSnapshot>,
+    remove: (id: string) => ipcRenderer.invoke('snapshots.delete', id) as Promise<boolean>,
+    import: (doc: unknown) => ipcRenderer.invoke('snapshots.import', doc) as Promise<SchemaSnapshot>,
   },
   sql: {
     format: (sql: string, engine?: Engine) =>

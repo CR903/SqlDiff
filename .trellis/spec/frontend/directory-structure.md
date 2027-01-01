@@ -14,6 +14,7 @@ apps/desktop/
 │   ├── appearance.ts                  # theme/accent localStorage + DOM apply helpers
 │   ├── topbar.tsx                     # Topbar (left action group / right system group) + MenuButton
 │   ├── settings-drawer.tsx            # right-side settings drawer + theme/color/about panels
+│   ├── snapshot-modal.tsx              # P1-2 snapshot management modal (list/create/rename/delete/import/export)
 │   ├── sync-settings-panel.tsx        # Settings · config sync panel (GitHub Gist)
 │   ├── update-text.ts                 # pure update status/mode/progress text helpers
 │   ├── update-settings-panel.tsx      # Settings · update panel + UpdateDialog

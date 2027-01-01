@@ -97,6 +97,12 @@ When adding a second caller, send both fields as `store.ts` does. Collapsing `ha
 - Data compare SQL is dialect-generated (`src-core/dialects/sql.ts`): double-quoted identifiers, `$n` params, `LIMIT ... OFFSET`, `COUNT(*)::bigint`, tuple PK comparison; rows normalized to existing `DataRow`. MySQL defaults keep their exact SQL/text.
 - Connection errors map to readable Chinese codes (`PG_AUTH` / `PG_DATABASE_NOT_FOUND` / `PG_TIMEOUT` / `PG_CONNECT`) without leaking passwords.
 
+## Snapshot Capture (P1-2)
+
+- `snapshots.capture` reuses the engine adapter: `fetchMetadata` + `assessVisibility` in read-only mode; closes pools in `finally` and never writes a partial file on error.
+- Snapshot `source` stores only `nodeAlias/database/host/port` (no user/password/privateKey/passphrase/SSH secrets); compare from a snapshot reads local JSON only and never opens a DB pool. Snapshots are structure-only (no row data); data-scope compare with a snapshot is rejected.
+- Missing snapshot `visibility` is treated as `reliable:false` (conservative A/B intersection narrowing, no fake CREATE/DROP); `skipped` merges into coverage exactly like live metadata. See [Schema Snapshot & Source Contract](./snapshot.md).
+
 ## Snapshot and Direction Semantics
 
 - A is the source/expected database; B is the target/database to upgrade. `compareRun` and `diffDataRows` generate SQL that changes B toward A.

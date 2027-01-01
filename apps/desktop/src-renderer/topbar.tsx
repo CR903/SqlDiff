@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Cable,
+  Camera,
   Check,
   ChevronDown,
   Database,
@@ -210,6 +211,7 @@ export interface TopbarProps {
   nodes: NodeMeta[];
   nodesLoading: boolean;
   onOpenGroups: () => void;
+  onOpenSnapshots: () => void;
   onNewNode: () => void;
   onImportFile: (file: File) => void;
   onImportLegacy: () => void;
@@ -232,6 +234,7 @@ export function Topbar({
   nodes,
   nodesLoading,
   onOpenGroups,
+  onOpenSnapshots,
   onNewNode,
   onImportFile,
   onImportLegacy,
@@ -353,6 +356,16 @@ export function Topbar({
           >
             <FolderCog size={14} className="topbar-btn-icon" aria-hidden="true" />
             <span className="topbar-btn-label">分组</span>
+          </button>
+          <button
+            type="button"
+            className="topbar-btn"
+            onClick={onOpenSnapshots}
+            aria-label="快照"
+            title="管理离线 Schema 快照（从节点采集结构快照，供离线/快照对比）"
+          >
+            <Camera size={14} className="topbar-btn-icon" aria-hidden="true" />
+            <span className="topbar-btn-label">快照</span>
           </button>
           <button
             type="button"
