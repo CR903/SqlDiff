@@ -8,6 +8,7 @@
 
 | 日期 | 任务 | 一句话 |
 |---|---|---|
+| 2027-01-01 | [p1-schema-snapshot](./daily/2027-01-01_p1-schema-snapshot.md) | P1-2 离线 Schema 快照与对比：快照 v1 格式/严格校验（拒敏感字段）/userData 存储与 snapshots.* IPC（capture/list/rename/remove/import）、CompareRequest 来源扩展（快照↔库/快照↔快照、跨引擎与数据作用域拒绝、缺 visibility 保守收窄、Preflight 门控）、快照管理弹窗与 A/B 来源切换；新增 62 项（86 文件/1391 项全绿）+ 无头 smoke；真实 DB 未实测已记录 |
 | 2027-01-01 | [p1-multi-engine](./daily/2027-01-01_p1-multi-engine.md) | P1-1 多引擎第一步：新增 engine 注册表与 NodeMeta.engine 全链路、主进程 mysql/mariadb 与 PostgreSQL（pg + SSH 隧道 + pg_catalog 规范 DDL）适配层、PG 方言结构 diff/数据 SQL/导出适配、跨引擎双重拒绝与 PG Preflight 拒绝；新增 109 项（81 文件/1329 项全绿）+ 无头 smoke；真实 DB 未实测已记录 |
 
 ## 2026-12
